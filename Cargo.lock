@@ -105,10 +105,13 @@ name = "baton-bundle"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base16ct",
+ "baton-adapters",
  "baton-core",
  "ruzstd",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "tempfile",
 ]
@@ -122,7 +125,9 @@ dependencies = [
  "baton-bundle",
  "baton-core",
  "clap",
+ "ruzstd",
  "serde_json",
+ "tar",
  "tempfile",
  "windows-sys",
 ]

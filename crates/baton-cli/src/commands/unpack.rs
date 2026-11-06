@@ -13,6 +13,9 @@ pub(crate) fn run(
     if let Some(workspace) = &unpacked.workspace {
         println!("restored {}", workspace.display());
     }
+    for memory in &unpacked.memory {
+        println!("memory   {}", memory.display());
+    }
     for (id, outcome) in unpacked.sessions {
         match outcome {
             ImportOutcome::Created { session } => println!("new     {session}"),

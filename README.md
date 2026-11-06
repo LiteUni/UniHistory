@@ -27,7 +27,7 @@ Imports are incremental and idempotent. A session exported to another agent and 
 
 Bundles merge the same way: unpacking one again changes nothing, and unpacking a bundle of a continuation appends it, or forks when both sides moved on.
 
-A bundle also carries the git repository the sessions ran in: HEAD, the index and every file that is not ignored, on top of what the upstream remote already has (`--self-contained` carries the whole history, `--sessions-only` leaves the repository out). Unpacking rebuilds it in a directory that must not exist yet, where it was packed unless `--into` says otherwise, and checks it against the snapshot before anything changes. Repositories in the middle of a merge or rebase, with unresolved conflicts, submodules or Git LFS files are refused, and `git` has to be on `PATH`.
+A bundle also carries the git repository the sessions ran in: HEAD, the index and every file that is not ignored, on top of what the upstream remote already has (`--self-contained` carries the whole history, `--sessions-only` leaves the repository out). Unpacking rebuilds it in the directory given with `--into`, which must not exist yet, and checks it against the snapshot before anything changes. Repositories in the middle of a merge or rebase, with unresolved conflicts, submodules or Git LFS files are refused, and `git` has to be on `PATH`. A directory outside any repository travels as its files that are not ignored, and comes back without a repository. What Claude Code remembers about the project goes along too, and is only written where it remembers nothing yet.
 
 ## Storage
 

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::memory::Memory;
 use crate::workspace::Workspace;
 
 pub(crate) const MANIFEST: &str = "manifest.json";
@@ -15,4 +16,6 @@ pub(crate) struct Manifest {
     pub(crate) sessions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) workspace: Option<Workspace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) memory: Vec<Memory>,
 }

@@ -109,4 +109,9 @@ impl Adapter for ClaudeAdapter {
         command.arg("--resume").arg(&session.id).current_dir(cwd);
         command
     }
+
+    fn memory_dir(&self, cwd: &Path) -> Option<PathBuf> {
+        let key = project_key::from_cwd(&cwd.to_string_lossy());
+        Some(self.root.join("projects").join(key).join("memory"))
+    }
 }

@@ -128,4 +128,9 @@ pub trait Adapter {
 
     /// The command that opens a session in the agent, running in `cwd`.
     fn resume_command(&self, session: &NativeSession, cwd: &Path) -> Command;
+
+    /// Where the agent keeps what it remembers about the project in `cwd`, when that lies outside the project.
+    fn memory_dir(&self, _cwd: &Path) -> Option<PathBuf> {
+        None
+    }
 }

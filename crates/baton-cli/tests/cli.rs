@@ -489,6 +489,12 @@ fn bundles_carry_sessions_between_data_directories_and_merge_back() {
         .next()
         .unwrap()
         .to_owned();
+    assert!(
+        second
+            .baton(&["unpack", reply])
+            .contains(&format!("same    {session}")),
+        "a branch that already forked goes to the same fork"
+    );
     let shown = second.baton(&["show", &fork]);
     assert!(
         shown.contains(&format!("forked   from {session}"))
@@ -528,6 +534,15 @@ fn an_edited_bundle_is_refused() {
         "{error}"
     );
     assert!(!home.path("other/sessions").exists(), "nothing is merged");
+}
+
+// A directory the way agents record it: with symbolic links resolved on Unix, like macOS's /var, and without the `\\?\` prefix canonical paths get on Windows
+fn native_directory(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        dir.to_path_buf()
+    } else {
+        fs::canonicalize(dir).unwrap()
+    }
 }
 
 // Runs git in `dir` with an identity of its own, since HOME holds no configuration
@@ -610,7 +625,7 @@ fn dirty_repository(home: &Home) -> PathBuf {
     fs::write(repository.join("untracked.txt"), "untracked\n").unwrap();
     fs::create_dir_all(repository.join("build")).unwrap();
     fs::write(repository.join("build/output"), "ignored\n").unwrap();
-    let cwd = fs::canonicalize(repository.join("sub")).unwrap();
+    let cwd = native_directory(&repository.join("sub"));
     write_pi(
         home,
         &[
@@ -625,6 +640,8 @@ fn dirty_repository(home: &Home) -> PathBuf {
 fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
     let sender = Home::new();
     let repository = dirty_repository(&sender);
+    fs::write(repository.join("intended.txt"), "intended\n").unwrap();
+    git(&repository, &["add", "--intent-to-add", "intended.txt"]);
     sender.baton(&["import"]);
     let session = sender.sessions().remove(0);
     let before = git_directory(&repository);
@@ -655,8 +672,9 @@ fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
         "two, edited\n"
     );
     let shown = receiver.baton(&["show", &session]);
+    let restored = native_directory(&target);
     assert!(
-        shown.contains(&format!("cwd      {}", target.join("sub").display())),
+        shown.contains(&format!("cwd      {}", restored.join("sub").display())),
         "the session moves along with its repository: {shown}"
     );
 
@@ -696,6 +714,14 @@ fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
         status(&elsewhere),
         status(&repository),
         "a self-contained bundle needs no remote"
+    );
+    let shown = receiver.baton(&["show", &session]);
+    assert!(
+        shown.contains(&format!(
+            "cwd      {}",
+            native_directory(&elsewhere).join("sub").display()
+        )),
+        "a known session continues where its workspace was restored last: {shown}"
     );
 }
 
@@ -743,4 +769,203 @@ fn a_repository_in_the_middle_of_a_merge_is_not_packed() {
         "{error}"
     );
     assert!(!home.path("x.baton").exists());
+}
+
+#[test]
+fn bundles_restore_plain_directories_with_what_their_agents_remember() {
+    let sender = Home::new();
+    let project = sender.path("plain");
+    fs::create_dir_all(project.join("notes")).unwrap();
+    fs::create_dir_all(project.join("cache")).unwrap();
+    fs::write(project.join(".gitignore"), "cache/\n").unwrap();
+    fs::write(project.join("notes/todo.md"), "ship it\n").unwrap();
+    fs::write(project.join("cache/blob"), "ignored\n").unwrap();
+    let cwd = native_directory(&project);
+    let cwd = cwd.to_str().unwrap();
+    // Claude Code keeps its memory of a project next to the transcripts, under a key made from the path
+    let key: String = cwd
+        .chars()
+        .map(|char| {
+            if char.is_ascii_alphanumeric() {
+                char
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let claude_project = sender.path(".claude/projects").join(key);
+    fs::create_dir_all(claude_project.join("memory/topics")).unwrap();
+    fs::write(
+        claude_project.join("memory/MEMORY.md"),
+        "- [style](topics/style.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        claude_project.join("memory/topics/style.md"),
+        "short commits\n",
+    )
+    .unwrap();
+    let record = json!({"type": "user", "uuid": "u1", "parentUuid": null, "isSidechain": false, "cwd": cwd,
+                        "timestamp": "2026-01-01T00:00:00.000Z", "message": {"role": "user", "content": "remember this"}});
+    fs::write(
+        claude_project.join("0b6f1e9c-6a1d-4c49-9c55-1c0e36a3b9d1.jsonl"),
+        jsonl(&[record]),
+    )
+    .unwrap();
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let bundle = sender.path("plain.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+
+    let receiver = Home::new();
+    let target = receiver.path("restored");
+    let output = receiver.baton(&[
+        "unpack",
+        bundle.to_str().unwrap(),
+        "--into",
+        target.to_str().unwrap(),
+    ]);
+    assert!(output.contains("memory   "), "{output}");
+    assert_eq!(
+        fs::read_to_string(target.join("notes/todo.md")).unwrap(),
+        "ship it\n"
+    );
+    assert!(!target.join("cache").exists(), "ignored files stay behind");
+    assert!(
+        !target.join(".git").exists(),
+        "a plain directory stays plain"
+    );
+    let remembered: Vec<PathBuf> = fs::read_dir(receiver.path(".claude/projects"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("memory/topics/style.md"))
+        .filter(|path| path.is_file())
+        .collect();
+    assert_eq!(
+        remembered.len(),
+        1,
+        "memory follows the directory to its new key"
+    );
+    assert_eq!(
+        fs::read_to_string(&remembered[0]).unwrap(),
+        "short commits\n"
+    );
+
+    let again = native_directory(receiver.dir.path()).join("again");
+    let key: String = again
+        .to_str()
+        .unwrap()
+        .chars()
+        .map(|char| {
+            if char.is_ascii_alphanumeric() {
+                char
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let existing = receiver.path(".claude/projects").join(key).join("memory");
+    fs::create_dir_all(&existing).unwrap();
+    fs::write(existing.join("MEMORY.md"), "mine\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            again.to_str().unwrap(),
+        ])
+        .env("HOME", receiver.dir.path())
+        .env("USERPROFILE", receiver.dir.path())
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("never overwritten"),
+        "{error}"
+    );
+    assert!(
+        !again.exists(),
+        "nothing is restored when memory is in the way"
+    );
+    assert_eq!(
+        fs::read_to_string(existing.join("MEMORY.md")).unwrap(),
+        "mine\n"
+    );
+}
+
+// Rewrites the members of a bundle into a copy named `name`, the way a tampered bundle would arrive
+fn tamper(bundle: &Path, name: &str, edit: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> PathBuf {
+    use std::io::Read;
+
+    use ruzstd::decoding::StreamingDecoder;
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+    let file = fs::File::open(bundle).unwrap();
+    let mut archive = tar::Archive::new(StreamingDecoder::new(file).unwrap());
+    let mut builder = tar::Builder::new(Vec::new());
+    for entry in archive.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let member = entry.path().unwrap().to_string_lossy().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        let bytes = edit(&member, bytes);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        builder
+            .append_data(&mut header, &member, bytes.as_slice())
+            .unwrap();
+    }
+    let tar = builder.into_inner().unwrap();
+    let tampered = bundle.with_file_name(name);
+    fs::write(
+        &tampered,
+        compress_to_vec(tar.as_slice(), CompressionLevel::Fastest),
+    )
+    .unwrap();
+    tampered
+}
+
+#[test]
+fn a_tampered_workspace_bundle_changes_nothing() {
+    let sender = Home::new();
+    dirty_repository(&sender);
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let bundle = sender.path("work.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+    let edited = tamper(&bundle, "edited.baton", |member, bytes| {
+        if !member.ends_with("events.jsonl") {
+            return bytes;
+        }
+        let text = String::from_utf8(bytes).unwrap();
+        text.replace("where were we", "somewhere else").into_bytes()
+    });
+
+    let receiver = Home::new();
+    let target = receiver.path("restored");
+    let output = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            edited.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+        ])
+        .env("HOME", receiver.dir.path())
+        .env("USERPROFILE", receiver.dir.path())
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("does not match its contents"),
+        "{error}"
+    );
+    assert!(
+        !target.exists() && !receiver.path("baton/sessions").exists(),
+        "a bad event is refused before the workspace is restored"
+    );
 }

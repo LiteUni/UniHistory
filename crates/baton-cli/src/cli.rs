@@ -87,7 +87,7 @@ enum Command {
     Unpack {
         /// The bundle to read.
         file: PathBuf,
-        /// A new directory for the repository, where it was packed by default.
+        /// A new directory to restore the repository in.
         #[arg(long)]
         into: Option<PathBuf>,
         /// Only merge the sessions.
