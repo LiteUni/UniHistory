@@ -25,6 +25,12 @@ impl Writer {
         Ok(())
     }
 
+    pub(crate) fn add_file(&mut self, name: &str, path: &Path) -> Result<()> {
+        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        self.tar.append_file(name, &mut file)?;
+        Ok(())
+    }
+
     // Like every write of baton, a bundle never replaces an existing file
     pub(crate) fn finish(self, output: &Path) -> Result<()> {
         use std::io::{Seek, SeekFrom};

@@ -76,11 +76,23 @@ enum Command {
         /// The bundle to write, which must not exist yet.
         #[arg(long)]
         output: PathBuf,
+        /// Leave out the git repository the sessions ran in.
+        #[arg(long)]
+        sessions_only: bool,
+        /// Carry the whole history of the repository instead of fetching what its upstream remote has.
+        #[arg(long, conflicts_with = "sessions_only")]
+        self_contained: bool,
     },
-    /// Merge the sessions of a bundle into this data directory.
+    /// Merge the sessions of a bundle into this data directory and restore their repository.
     Unpack {
         /// The bundle to read.
         file: PathBuf,
+        /// A new directory for the repository, where it was packed by default.
+        #[arg(long)]
+        into: Option<PathBuf>,
+        /// Only merge the sessions.
+        #[arg(long, conflicts_with = "into")]
+        sessions_only: bool,
     },
 }
 
@@ -94,8 +106,23 @@ impl Cli {
             Command::Show { id } => show::run(&mut baton, &id),
             Command::Export { id, to, cwd } => export::run(&mut baton, &id, to, cwd.as_deref()),
             Command::Resume { id, agent, cwd } => resume::run(baton, &id, agent, cwd.as_deref()),
-            Command::Pack { ids, output } => pack::run(&mut baton, &ids, &output),
-            Command::Unpack { file } => unpack::run(&mut baton, &file),
+            Command::Pack {
+                ids,
+                output,
+                sessions_only,
+                self_contained,
+            } => {
+                let contents = baton_bundle::Contents {
+                    workspace: !sessions_only,
+                    self_contained,
+                };
+                pack::run(&mut baton, &ids, &output, &contents)
+            }
+            Command::Unpack {
+                file,
+                into,
+                sessions_only,
+            } => unpack::run(&mut baton, &file, into.as_deref(), sessions_only),
         }
     }
 }

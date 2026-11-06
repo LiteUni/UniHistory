@@ -17,8 +17,8 @@ baton search <terms>
 baton show <id>
 baton export <id> --to claude      # write a new Claude Code session and print its id
 baton resume <id> --in codex       # export, then open it in Codex
-baton pack <id>... --output <file> # bundle sessions into one file to hand over
-baton unpack <file>                # merge a bundle into this data directory
+baton pack <id>... --output <file> # bundle sessions and their git repository into one file
+baton unpack <file> [--into <dir>] # merge a bundle and restore its repository in a new directory
 ```
 
 `<id>` is a baton session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`.
@@ -26,6 +26,8 @@ baton unpack <file>                # merge a bundle into this data directory
 Imports are incremental and idempotent. A session exported to another agent and continued there flows back into the same baton session on the next import; when the baton session has moved on meanwhile, the continuation becomes a fork that records where it branched.
 
 Bundles merge the same way: unpacking one again changes nothing, and unpacking a bundle of a continuation appends it, or forks when both sides moved on.
+
+A bundle also carries the git repository the sessions ran in: HEAD, the index and every file that is not ignored, on top of what the upstream remote already has (`--self-contained` carries the whole history, `--sessions-only` leaves the repository out). Unpacking rebuilds it in a directory that must not exist yet, where it was packed unless `--into` says otherwise, and checks it against the snapshot before anything changes. Repositories in the middle of a merge or rebase, with unresolved conflicts, submodules or Git LFS files are refused, and `git` has to be on `PATH`.
 
 ## Storage
 

@@ -450,7 +450,7 @@ fn bundles_carry_sessions_between_data_directories_and_merge_back() {
     let session = sender.sessions().remove(0);
     let bundle = sender.path("first.baton");
     let bundle = bundle.to_str().unwrap();
-    sender.baton(&["pack", &session[..8], "--output", bundle]);
+    sender.baton(&["pack", &session[..8], "--sessions-only", "--output", bundle]);
 
     let first = Home::new();
     assert!(
@@ -468,7 +468,7 @@ fn bundles_carry_sessions_between_data_directories_and_merge_back() {
     continue_in_claude(&first, &session, "second question", "second answer");
     let reply = first.path("reply.baton");
     let reply = reply.to_str().unwrap();
-    first.baton(&["pack", &session, "--output", reply]);
+    first.baton(&["pack", &session, "--sessions-only", "--output", reply]);
 
     let output = sender.baton(&["unpack", reply]);
     assert!(
@@ -509,7 +509,13 @@ fn an_edited_bundle_is_refused() {
     let text = fs::read_to_string(&events).unwrap();
     fs::write(&events, text.replace("question", "edited")).unwrap();
     let bundle = home.path("edited.baton");
-    home.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+    home.baton(&[
+        "pack",
+        &session,
+        "--sessions-only",
+        "--output",
+        bundle.to_str().unwrap(),
+    ]);
     let output = Command::new(env!("CARGO_BIN_EXE_baton"))
         .args(["unpack", bundle.to_str().unwrap()])
         .env("BATON_HOME", home.path("other"))
@@ -522,4 +528,219 @@ fn an_edited_bundle_is_refused() {
         "{error}"
     );
     assert!(!home.path("other/sessions").exists(), "nothing is merged");
+}
+
+// Runs git in `dir` with an identity of its own, since HOME holds no configuration
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+// Every file of the git directory with its contents, to tell whether anything was written there
+fn git_directory(repository: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else {
+                let contents = fs::read(&path).unwrap();
+                files.push((path, contents));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&repository.join(".git"), &mut files);
+    files.sort();
+    files
+}
+
+// A repository with a pushed commit, an unpushed one, and staged, unstaged, untracked and ignored changes, plus a pi session in its `sub` directory
+fn dirty_repository(home: &Home) -> PathBuf {
+    let origin = home.path("origin.git");
+    let repository = home.path("repository");
+    git(
+        home.dir.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    git(
+        home.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            origin.to_str().unwrap(),
+            repository.to_str().unwrap(),
+        ],
+    );
+    fs::create_dir_all(repository.join("sub")).unwrap();
+    fs::write(repository.join(".gitignore"), "build/\n").unwrap();
+    fs::write(repository.join("a.txt"), "one\n").unwrap();
+    fs::write(repository.join("sub/b.txt"), "two\n").unwrap();
+    git(&repository, &["add", "--all"]);
+    git(&repository, &["commit", "--quiet", "-m", "pushed"]);
+    git(
+        &repository,
+        &["push", "--quiet", "-u", "origin", "HEAD:main"],
+    );
+    fs::write(repository.join("a.txt"), "one more\n").unwrap();
+    git(&repository, &["commit", "--quiet", "-am", "unpushed"]);
+    fs::write(repository.join("staged.txt"), "staged\n").unwrap();
+    git(&repository, &["add", "staged.txt"]);
+    fs::write(repository.join("sub/b.txt"), "two, edited\n").unwrap();
+    fs::write(repository.join("untracked.txt"), "untracked\n").unwrap();
+    fs::create_dir_all(repository.join("build")).unwrap();
+    fs::write(repository.join("build/output"), "ignored\n").unwrap();
+    let cwd = fs::canonicalize(repository.join("sub")).unwrap();
+    write_pi(
+        home,
+        &[
+            header(cwd.to_str().unwrap()),
+            ask("a1", None, 1, "where were we"),
+        ],
+    );
+    repository
+}
+
+#[test]
+fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
+    let sender = Home::new();
+    let repository = dirty_repository(&sender);
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let before = git_directory(&repository);
+    let bundle = sender.path("work.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+    assert!(
+        git_directory(&repository) == before,
+        "packing writes nothing to the repository"
+    );
+
+    let receiver = Home::new();
+    let target = receiver.path("restored");
+    let output = receiver.baton(&[
+        "unpack",
+        bundle.to_str().unwrap(),
+        "--into",
+        target.to_str().unwrap(),
+    ]);
+    assert!(
+        output.contains("restored ") && output.contains(&format!("new     {session}")),
+        "{output}"
+    );
+    let status = |dir: &Path| git(dir, &["status", "--porcelain=v2", "--branch"]);
+    assert_eq!(status(&target), status(&repository));
+    assert!(!target.join("build").exists(), "ignored files stay behind");
+    assert_eq!(
+        fs::read_to_string(target.join("sub/b.txt")).unwrap(),
+        "two, edited\n"
+    );
+    let shown = receiver.baton(&["show", &session]);
+    assert!(
+        shown.contains(&format!("cwd      {}", target.join("sub").display())),
+        "the session moves along with its repository: {shown}"
+    );
+
+    let error = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+        ])
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        !error.status.success(),
+        "an existing directory is never written into"
+    );
+
+    let whole = sender.path("whole.baton");
+    sender.baton(&[
+        "pack",
+        &session,
+        "--self-contained",
+        "--output",
+        whole.to_str().unwrap(),
+    ]);
+    fs::remove_dir_all(sender.path("origin.git")).unwrap();
+    let elsewhere = receiver.path("elsewhere");
+    receiver.baton(&[
+        "unpack",
+        whole.to_str().unwrap(),
+        "--into",
+        elsewhere.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        status(&elsewhere),
+        status(&repository),
+        "a self-contained bundle needs no remote"
+    );
+}
+
+#[test]
+fn a_repository_in_the_middle_of_a_merge_is_not_packed() {
+    let home = Home::new();
+    let repository = dirty_repository(&home);
+    git(&repository, &["stash", "--include-untracked", "--quiet"]);
+    git(
+        &repository,
+        &["checkout", "--quiet", "-b", "other", "HEAD~1"],
+    );
+    fs::write(repository.join("a.txt"), "conflicting\n").unwrap();
+    git(&repository, &["commit", "--quiet", "-am", "other"]);
+    git(&repository, &["checkout", "--quiet", "-"]);
+    let merge = Command::new("git")
+        .current_dir(&repository)
+        .args(["merge", "other"])
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .unwrap();
+    assert!(
+        !merge.status.success(),
+        "the merge has to stop on a conflict"
+    );
+    home.baton(&["import"]);
+    let session = home.sessions().remove(0);
+    let output = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "pack",
+            &session,
+            "--output",
+            home.path("x.baton").to_str().unwrap(),
+        ])
+        .env("BATON_HOME", home.path("baton"))
+        .env("BATON_CACHE_DIR", home.path("cache"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("in progress"),
+        "{error}"
+    );
+    assert!(!home.path("x.baton").exists());
 }
