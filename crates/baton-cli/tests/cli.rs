@@ -401,3 +401,125 @@ fn sessions_are_searchable_and_resolvable_by_prefix() {
             .contains(&format!("id       {session}"))
     );
 }
+
+// Continues a session in Claude Code with one more exchange and imports it back
+fn continue_in_claude(home: &Home, session: &str, question: &str, answer: &str) {
+    let claude_id = home.export(session, "claude");
+    let transcript = home.claude_transcript(&claude_id);
+    let last = fs::read_to_string(&transcript)
+        .unwrap()
+        .lines()
+        .filter_map(|line| {
+            serde_json::from_str::<Value>(line).ok()?["uuid"]
+                .as_str()
+                .map(String::from)
+        })
+        .next_back()
+        .unwrap();
+    let record = |uuid: &str, parent: &str, kind: &str, content: Value| {
+        json!({"type": kind, "uuid": uuid, "parentUuid": parent, "sessionId": claude_id, "isSidechain": false,
+               "timestamp": "2026-01-02T00:00:00.000Z", "message": {"role": kind, "content": content}})
+    };
+    append(
+        &transcript,
+        &[
+            record("q", &last, "user", json!(question)),
+            record(
+                "a",
+                "q",
+                "assistant",
+                json!([{"type": "text", "text": answer}]),
+            ),
+        ],
+    );
+    home.baton(&["import", "--agent", "claude"]);
+}
+
+#[test]
+fn bundles_carry_sessions_between_data_directories_and_merge_back() {
+    let sender = Home::new();
+    write_pi(
+        &sender,
+        &[
+            header("/work"),
+            ask("a1", None, 1, "first question"),
+            answer("a2", "a1", 2, "first answer"),
+        ],
+    );
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let bundle = sender.path("first.baton");
+    let bundle = bundle.to_str().unwrap();
+    sender.baton(&["pack", &session[..8], "--output", bundle]);
+
+    let first = Home::new();
+    assert!(
+        first
+            .baton(&["unpack", bundle])
+            .contains(&format!("new     {session}"))
+    );
+    assert!(
+        first
+            .baton(&["unpack", bundle])
+            .contains(&format!("same    {session}")),
+        "unpacking twice changes nothing"
+    );
+    assert!(first.baton(&["show", &session]).contains("first answer"));
+    continue_in_claude(&first, &session, "second question", "second answer");
+    let reply = first.path("reply.baton");
+    let reply = reply.to_str().unwrap();
+    first.baton(&["pack", &session, "--output", reply]);
+
+    let output = sender.baton(&["unpack", reply]);
+    assert!(
+        output.contains(&format!("update  {session}  +2")),
+        "a session that stayed put takes the continuation: {output}"
+    );
+    assert!(sender.baton(&["show", &session]).contains("second answer"));
+
+    let second = Home::new();
+    second.baton(&["unpack", bundle]);
+    continue_in_claude(&second, &session, "other question", "other answer");
+    let output = second.baton(&["unpack", reply]);
+    let fork = output
+        .lines()
+        .find_map(|line| line.strip_prefix("fork    "))
+        .unwrap_or_else(|| panic!("expected a fork: {output}"))
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    let shown = second.baton(&["show", &fork]);
+    assert!(
+        shown.contains(&format!("forked   from {session}"))
+            && shown.contains("second answer")
+            && !shown.contains("other answer"),
+        "{shown}"
+    );
+    assert!(second.baton(&["show", &session]).contains("other answer"));
+}
+
+#[test]
+fn an_edited_bundle_is_refused() {
+    let home = Home::new();
+    write_pi(&home, &[header("/work"), ask("a1", None, 1, "question")]);
+    home.baton(&["import"]);
+    let session = home.sessions().remove(0);
+    let events = home.path(&format!("baton/sessions/{session}/events.jsonl"));
+    let text = fs::read_to_string(&events).unwrap();
+    fs::write(&events, text.replace("question", "edited")).unwrap();
+    let bundle = home.path("edited.baton");
+    home.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+    let output = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args(["unpack", bundle.to_str().unwrap()])
+        .env("BATON_HOME", home.path("other"))
+        .env("BATON_CACHE_DIR", home.path("other-cache"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("does not match its contents"),
+        "{error}"
+    );
+    assert!(!home.path("other/sessions").exists(), "nothing is merged");
+}

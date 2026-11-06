@@ -32,7 +32,8 @@ impl Store {
         Ok(Session::new(meta, log.events))
     }
 
-    pub(crate) fn blobs(&self) -> Blobs {
+    /// The images the events refer to.
+    pub fn blobs(&self) -> Blobs {
         Blobs::new(self.root.join("blobs"))
     }
 

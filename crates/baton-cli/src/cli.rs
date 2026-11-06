@@ -4,7 +4,7 @@ use anyhow::Result;
 use baton_core::{Agent, Baton};
 use clap::{Parser, Subcommand};
 
-use crate::commands::{export, import, list, resume, search, show};
+use crate::commands::{export, import, list, pack, resume, search, show, unpack};
 use crate::resolve;
 
 #[derive(Parser)]
@@ -68,6 +68,20 @@ enum Command {
         #[arg(long, value_parser = resolve::directory)]
         cwd: Option<PathBuf>,
     },
+    /// Bundle sessions into one file that another data directory can unpack.
+    Pack {
+        /// Session ids, unique prefixes of them, or agent:native_id.
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// The bundle to write, which must not exist yet.
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Merge the sessions of a bundle into this data directory.
+    Unpack {
+        /// The bundle to read.
+        file: PathBuf,
+    },
 }
 
 impl Cli {
@@ -80,6 +94,8 @@ impl Cli {
             Command::Show { id } => show::run(&mut baton, &id),
             Command::Export { id, to, cwd } => export::run(&mut baton, &id, to, cwd.as_deref()),
             Command::Resume { id, agent, cwd } => resume::run(baton, &id, agent, cwd.as_deref()),
+            Command::Pack { ids, output } => pack::run(&mut baton, &ids, &output),
+            Command::Unpack { file } => unpack::run(&mut baton, &file),
         }
     }
 }

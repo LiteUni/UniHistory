@@ -17,11 +17,15 @@ baton search <terms>
 baton show <id>
 baton export <id> --to claude      # write a new Claude Code session and print its id
 baton resume <id> --in codex       # export, then open it in Codex
+baton pack <id>... --output <file> # bundle sessions into one file to hand over
+baton unpack <file>                # merge a bundle into this data directory
 ```
 
 `<id>` is a baton session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`.
 
 Imports are incremental and idempotent. A session exported to another agent and continued there flows back into the same baton session on the next import; when the baton session has moved on meanwhile, the continuation becomes a fork that records where it branched.
+
+Bundles merge the same way: unpacking one again changes nothing, and unpacking a bundle of a continuation appends it, or forks when both sides moved on.
 
 ## Storage
 

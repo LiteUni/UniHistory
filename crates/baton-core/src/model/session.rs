@@ -30,6 +30,11 @@ impl Session {
         }
     }
 
+    /// Every event in the order it was appended, all branches included.
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.index.contains_key(id)
     }

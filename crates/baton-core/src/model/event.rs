@@ -57,6 +57,11 @@ impl Event {
         hash::sha256_hex(hash::canonical_json(&value).as_bytes())
     }
 
+    // Whether the id still commits to the body and parent, which an edited or damaged log breaks
+    pub(crate) fn is_intact(&self) -> bool {
+        self.id == Event::id_for(self.parent.as_deref(), &self.body)
+    }
+
     /// Turns drafts into a chain of events following `parent`, each event the parent of the next.
     ///
     /// ```
@@ -139,5 +144,17 @@ mod tests {
             "{line}"
         );
         assert_eq!(serde_json::from_str::<Event>(&line).unwrap(), *event);
+    }
+
+    #[test]
+    fn an_edited_body_no_longer_matches_its_id() {
+        let mut event = Event::chain([user("hi")], None, Agent::Pi, "n").remove(0);
+        let line = serde_json::to_string(&event).unwrap();
+        assert!(serde_json::from_str::<Event>(&line).unwrap().is_intact());
+        event.body = Body::User(User {
+            text: "bye".into(),
+            images: vec![],
+        });
+        assert!(!event.is_intact());
     }
 }

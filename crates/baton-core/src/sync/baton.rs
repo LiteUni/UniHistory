@@ -227,6 +227,92 @@ impl Baton {
         Ok(Exported { native, cwd })
     }
 
+    /// Brings unified sessions from another data directory into this one, all of them or none when an event does not match its id.
+    ///
+    /// A session new here is stored as given, without links, which only hold for the data directory that made them. A known session gets what it lacks of the incoming active branch when its own leaf lies on that branch; when both moved on, the incoming branch goes to a new session forked off the known one.
+    pub fn merge(
+        &mut self,
+        sessions: Vec<(SessionMeta, Vec<Event>)>,
+    ) -> Result<Vec<ImportOutcome>> {
+        for (meta, events) in &sessions {
+            Uuid::parse_str(&meta.id)
+                .with_context(|| format!("`{}` is not a session id", meta.id))?;
+            if let Some(event) = events.iter().find(|event| !event.is_intact()) {
+                bail!(
+                    "event {} of session {} does not match its contents",
+                    event.id,
+                    meta.id
+                );
+            }
+        }
+        let mut outcomes = Vec::with_capacity(sessions.len());
+        for (meta, events) in sessions {
+            outcomes.push(self.merge_session(meta, events)?);
+        }
+        Ok(outcomes)
+    }
+
+    fn merge_session(
+        &mut self,
+        mut meta: SessionMeta,
+        events: Vec<Event>,
+    ) -> Result<ImportOutcome> {
+        meta.links.clear();
+        if !self.store.meta_path(&meta.id).is_file() {
+            self.store.create(&meta, &events)?;
+            return Ok(ImportOutcome::Created { session: meta.id });
+        }
+        let incoming = Session::new(meta, events);
+        let mut session = self.store.load(&incoming.meta.id)?;
+        let path = incoming.path();
+        let added: Vec<Event> = path
+            .iter()
+            .filter(|event| !session.contains(&event.id))
+            .map(|&event| event.clone())
+            .collect();
+        if added.is_empty() {
+            return Ok(ImportOutcome::Unchanged);
+        }
+        let count = added.len();
+        let behind = session
+            .leaf()
+            .is_none_or(|leaf| path.iter().any(|event| event.id == leaf));
+        if behind {
+            self.store.append(&session.meta.id, &added)?;
+            session.extend(added);
+            if let Some(last) = session.last()
+                && last.timestamp > session.meta.updated
+            {
+                session.meta.updated = last.timestamp.clone();
+                self.store.save_meta(&session.meta)?;
+            }
+            return Ok(ImportOutcome::Appended {
+                session: session.meta.id,
+                events: count,
+            });
+        }
+        let base = path
+            .iter()
+            .rev()
+            .find(|event| session.contains(&event.id))
+            .map(|event| event.id.clone());
+        let fork = SessionMeta {
+            id: Uuid::now_v7().to_string(),
+            parent: Some(ForkPoint {
+                session: session.meta.id.clone(),
+                event: base,
+            }),
+            ..incoming.meta.clone()
+        };
+        let events: Vec<Event> = path.into_iter().cloned().collect();
+        self.store.create(&fork, &events)?;
+        Ok(ImportOutcome::Forked {
+            session: fork.id,
+            from: session.meta.id,
+            events: count,
+        })
+    }
+
     fn append(
         &mut self,
         mut session: Session,
