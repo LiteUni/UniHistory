@@ -1,17 +1,16 @@
 use std::path::Path;
 
 use anyhow::Result;
+use baton_bundle::Destination;
 use baton_core::{Baton, ImportOutcome};
 
-pub(crate) fn run(
-    baton: &mut Baton,
-    file: &Path,
-    into: Option<&Path>,
-    sessions_only: bool,
-) -> Result<()> {
-    let unpacked = baton_bundle::unpack(baton, file, into, sessions_only)?;
-    if let Some(workspace) = &unpacked.workspace {
-        println!("restored {}", workspace.display());
+pub(crate) fn run(baton: &mut Baton, file: &Path, destination: &Destination) -> Result<()> {
+    let unpacked = baton_bundle::unpack(baton, file, destination)?;
+    if let (Some(workspace), Some(packed_at)) = (&unpacked.workspace, &unpacked.packed_at) {
+        println!("restored {}  from {packed_at}", workspace.display());
+    }
+    if let Some(branch) = &unpacked.renamed_branch {
+        println!("branch   {branch}");
     }
     for memory in &unpacked.memory {
         println!("memory   {}", memory.display());

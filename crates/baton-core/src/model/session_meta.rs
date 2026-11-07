@@ -21,6 +21,9 @@ pub struct SessionMeta {
     /// The native sessions that are kept in sync with this one.
     #[serde(default)]
     pub links: Vec<Link>,
+    /// The directory the history of the session refers to, when its workspace was restored elsewhere, which every export tells the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
 }
 
 /// Where a session forked off another one.
@@ -45,6 +48,9 @@ pub struct Link {
     pub exported_events: usize,
     /// Whether the unified session was imported from the native session or exported to it.
     pub direction: Direction,
+    /// The note an export added after the replayed events, which reading the native session back leaves out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Which way a link was created, which decides how the native session is matched against the unified one when it is read again.

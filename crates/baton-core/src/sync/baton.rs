@@ -9,8 +9,8 @@ use uuid::Uuid;
 use crate::cache::Cursors;
 use crate::sync::step::{self, Step};
 use crate::{
-    Adapter, Agent, Cursor, Direction, Draft, Event, Export, ForkPoint, Index, Info, Link,
-    NativeRead, NativeSession, Progress, Session, SessionMeta, Store, replay,
+    Adapter, Agent, Body, Cursor, Direction, Draft, Event, Export, ForkPoint, Index, Info, Link,
+    NativeRead, NativeSession, Progress, Session, SessionMeta, Store, User, replay,
 };
 
 /// The data directory with its caches, locked for the lifetime of the value.
@@ -170,7 +170,9 @@ impl Baton {
         } else {
             match link.direction {
                 Direction::Import => step::reimport(&session, cursor.as_ref(), drafts),
-                Direction::Export => step::backflow(&session, link.exported_events, drafts),
+                Direction::Export => {
+                    step::backflow(&session, link.exported_events, link.note.as_deref(), drafts)
+                }
             }
         };
         match step {
@@ -202,19 +204,44 @@ impl Baton {
                 _ => env::current_dir()?,
             },
         };
-        let (native, exported) = {
+        let (native, exported, note) = {
             let path = session.path();
             let events = replay::events(&path);
             if events.is_empty() {
                 bail!("session {session_id} has nothing to replay");
             }
+            // Every export tells the agent of a move; the note is never stored, and reading the native session back skips it
+            let note = session
+                .meta
+                .moved_from
+                .as_ref()
+                .filter(|from| Path::new(from) != cwd)
+                .map(|from| {
+                    format!(
+                        "Note from baton: the project directory moved from {from} to {}. Paths in the conversation above still point to the old location.",
+                        cwd.display()
+                    )
+                });
+            let noted = note.clone().map(|text| {
+                let body = Body::User(User {
+                    text,
+                    images: Vec::new(),
+                });
+                Event::authored(events.last().map(|event| event.id.clone()), body)
+            });
+            let mut written = events.clone();
+            written.extend(noted.as_ref());
             let export = Export {
                 title: session.meta.title.as_deref(),
                 cwd: &cwd,
                 created: &session.meta.created,
-                events: &events,
+                events: &written,
             };
-            (adapter.write(&export, &self.store.blobs())?, events.len())
+            (
+                adapter.write(&export, &self.store.blobs())?,
+                events.len(),
+                note,
+            )
         };
         session.meta.links.push(Link {
             agent: adapter.agent(),
@@ -222,6 +249,7 @@ impl Baton {
             path: native.path.to_string_lossy().into_owned(),
             exported_events: exported,
             direction: Direction::Export,
+            note,
         });
         self.store.save_meta(&session.meta)?;
         Ok(Exported { native, cwd })
@@ -229,7 +257,7 @@ impl Baton {
 
     /// Brings unified sessions from another data directory into this one, all of them or none when an event does not match its id.
     ///
-    /// A session new here is stored as given, without links, which only hold for the data directory that made them. A known session gets what it lacks of the incoming active branch when its own leaf lies on that branch; when both moved on, the incoming branch goes to a new session forked off the known one. With `relocate`, a known session also takes the incoming project directory, as when its workspace was just restored there.
+    /// A session new here is stored as given, without links, which only hold for the data directory that made them. A known session gets what it lacks of the incoming active branch when its own leaf lies on that branch; when both moved on, the incoming branch goes to a new session forked off the known one. With `relocate`, the session that takes the incoming branch also takes its project directory and the directory it moved from, as when its workspace was just restored there; otherwise neither is taken.
     pub fn merge(
         &mut self,
         sessions: Vec<(SessionMeta, Vec<Event>)>,
@@ -266,15 +294,18 @@ impl Baton {
         relocate: bool,
     ) -> Result<ImportOutcome> {
         meta.links.clear();
+        if !relocate {
+            meta.moved_from = None;
+        }
         if !self.store.meta_path(&meta.id).is_file() {
             self.store.create(&meta, &events)?;
             return Ok(ImportOutcome::Created { session: meta.id });
         }
         let incoming = Session::new(meta, events);
         let mut session = self.store.load(&incoming.meta.id)?;
-        let cwd = relocate.then_some(&incoming.meta.cwd);
+        let moved = relocate.then_some(&incoming.meta);
         let path = incoming.path();
-        if let Some(outcome) = self.follow(&mut session, &path, cwd)? {
+        if let Some(outcome) = self.follow(&mut session, &path, moved)? {
             return Ok(outcome);
         }
         // A fork an earlier merge made of the same branch takes its continuation instead of another fork
@@ -284,7 +315,7 @@ impl Baton {
                 continue;
             }
             let mut fork = self.store.load(&id)?;
-            if let Some(outcome) = self.follow(&mut fork, &path, cwd)? {
+            if let Some(outcome) = self.follow(&mut fork, &path, moved)? {
                 return Ok(outcome);
             }
         }
@@ -314,12 +345,12 @@ impl Baton {
         })
     }
 
-    // Takes what `session` lacks of `path` when its leaf lies on it, moving it to `cwd` when given, or nothing when the two diverged
+    // Takes what `session` lacks of `path` when its leaf lies on it, moving it where `moved` says when given, or nothing when the two diverged
     fn follow(
         &mut self,
         session: &mut Session,
         path: &[&Event],
-        cwd: Option<&Option<String>>,
+        moved: Option<&SessionMeta>,
     ) -> Result<Option<ImportOutcome>> {
         let added: Vec<Event> = path
             .iter()
@@ -332,10 +363,11 @@ impl Baton {
         if !added.is_empty() && !behind {
             return Ok(None);
         }
-        if let Some(cwd) = cwd
-            && session.meta.cwd != *cwd
+        if let Some(moved) = moved
+            && (session.meta.cwd != moved.cwd || session.meta.moved_from != moved.moved_from)
         {
-            session.meta.cwd = cwd.clone();
+            session.meta.cwd = moved.cwd.clone();
+            session.meta.moved_from = moved.moved_from.clone();
             self.store.save_meta(&session.meta)?;
         }
         if added.is_empty() {
@@ -463,7 +495,9 @@ impl Baton {
                 path: incoming.native.path.to_string_lossy().into_owned(),
                 exported_events: replay::events(&path).len(),
                 direction,
+                note: None,
             }],
+            moved_from: None,
         };
         self.store.create(&meta, &events)?;
         let leaf = events.last().map(|event| event.id.clone());

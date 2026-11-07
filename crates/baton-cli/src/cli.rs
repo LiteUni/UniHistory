@@ -71,8 +71,11 @@ enum Command {
     /// Bundle sessions into one file that another data directory can unpack.
     Pack {
         /// Session ids, unique prefixes of them, or agent:native_id.
-        #[arg(required = true)]
+        #[arg(required_unless_present = "cwd")]
         ids: Vec<String>,
+        /// Also every session from this directory, the current one when given without a value.
+        #[arg(long, num_args = 0..=1, default_missing_value = ".", value_parser = resolve::directory)]
+        cwd: Option<PathBuf>,
         /// The bundle to write, which must not exist yet.
         #[arg(long)]
         output: PathBuf,
@@ -82,6 +85,9 @@ enum Command {
         /// Carry the whole history of the repository instead of fetching what its upstream remote has.
         #[arg(long, conflicts_with = "sessions_only")]
         self_contained: bool,
+        /// Carry only what this earlier bundle lacks.
+        #[arg(long)]
+        since: Option<PathBuf>,
     },
     /// Merge the sessions of a bundle into this data directory and restore their repository.
     Unpack {
@@ -90,6 +96,12 @@ enum Command {
         /// A new directory to restore the repository in.
         #[arg(long)]
         into: Option<PathBuf>,
+        /// Add the repository as a new worktree of this existing clone instead of cloning it anew.
+        #[arg(long, requires = "into", value_parser = resolve::directory)]
+        worktree_of: Option<PathBuf>,
+        /// The earlier bundle an incremental one was packed on top of.
+        #[arg(long)]
+        since: Option<PathBuf>,
         /// Only merge the sessions.
         #[arg(long, conflicts_with = "into")]
         sessions_only: bool,
@@ -108,21 +120,34 @@ impl Cli {
             Command::Resume { id, agent, cwd } => resume::run(baton, &id, agent, cwd.as_deref()),
             Command::Pack {
                 ids,
+                cwd,
                 output,
                 sessions_only,
                 self_contained,
+                since,
             } => {
                 let contents = baton_bundle::Contents {
                     workspace: !sessions_only,
                     self_contained,
+                    since,
                 };
-                pack::run(&mut baton, &ids, &output, &contents)
+                pack::run(&mut baton, &ids, cwd.as_deref(), &output, &contents)
             }
             Command::Unpack {
                 file,
                 into,
+                worktree_of,
+                since,
                 sessions_only,
-            } => unpack::run(&mut baton, &file, into.as_deref(), sessions_only),
+            } => {
+                let destination = baton_bundle::Destination {
+                    into: into.as_deref(),
+                    worktree_of: worktree_of.as_deref(),
+                    since: since.as_deref(),
+                    sessions_only,
+                };
+                unpack::run(&mut baton, &file, &destination)
+            }
         }
     }
 }

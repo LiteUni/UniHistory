@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Agent, Body, hash};
+use crate::{Agent, Body, hash, time};
 
 const FORMAT_VERSION: u32 = 1;
 
@@ -20,8 +20,9 @@ pub struct Event {
     /// When the event happened, as an RFC 3339 timestamp in UTC.
     #[serde(rename = "ts")]
     pub timestamp: String,
-    /// Where the event was imported from.
-    pub origin: Origin,
+    /// Where the event was imported from, or `None` for an event baton wrote itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     /// What the event says.
     #[serde(flatten)]
     pub body: Body,
@@ -57,6 +58,18 @@ impl Event {
         hash::sha256_hex(hash::canonical_json(&value).as_bytes())
     }
 
+    // An event baton writes itself, such as a note that the project of a session moved
+    pub(crate) fn authored(parent: Option<String>, body: Body) -> Event {
+        Event {
+            version: FORMAT_VERSION,
+            id: Event::id_for(parent.as_deref(), &body),
+            parent,
+            timestamp: time::now(),
+            origin: None,
+            body,
+        }
+    }
+
     // Whether the id still commits to the body and parent, which an edited or damaged log breaks
     pub(crate) fn is_intact(&self) -> bool {
         self.id == Event::id_for(self.parent.as_deref(), &self.body)
@@ -89,11 +102,11 @@ impl Event {
                 parent: parent.replace(id.clone()),
                 id,
                 timestamp: draft.timestamp,
-                origin: Origin {
+                origin: Some(Origin {
                     agent,
                     native_id: native_id.to_owned(),
                     native_entry_id: draft.native_entry_id,
-                },
+                }),
                 body: draft.body,
             });
         }

@@ -14,6 +14,9 @@ pub(crate) struct Manifest {
     pub(crate) version: u32,
     pub(crate) created: String,
     pub(crate) sessions: Vec<String>,
+    // The SHA-256 of the bundle this one is incremental to
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) workspace: Option<Workspace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

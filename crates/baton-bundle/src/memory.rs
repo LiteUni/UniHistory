@@ -23,6 +23,25 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 
+// The SHA-256 of the file at `path`, read in pieces since bundles can be large
+pub(crate) fn sha256_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+
+    use sha2::Digest;
+
+    let mut file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 1 << 16];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(base16ct::lower::encode_string(&hasher.finalize()))
+}
+
 // Every file under `dir` by its path inside it, none when the directory does not exist
 pub(crate) fn collect(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = BTreeMap::new();

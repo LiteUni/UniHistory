@@ -1,4 +1,4 @@
-use crate::{Cursor, Draft, Event, Session, replay};
+use crate::{Body, Cursor, Draft, Event, Session, replay};
 
 // What to do with the drafts of a native read
 pub(super) enum Step {
@@ -50,7 +50,12 @@ pub(super) fn reimport(session: &Session, cursor: Option<&Cursor>, drafts: Vec<D
 }
 
 // The native session was exported from here, so its prefix only matches after replay normalization
-pub(super) fn backflow(session: &Session, exported: usize, drafts: Vec<Draft>) -> Step {
+pub(super) fn backflow(
+    session: &Session,
+    exported: usize,
+    note: Option<&str>,
+    drafts: Vec<Draft>,
+) -> Step {
     let path = session.path();
     let ours = replay::events(&path);
     let Some(start) = align(&drafts, &ours, exported) else {
@@ -60,7 +65,14 @@ pub(super) fn backflow(session: &Session, exported: usize, drafts: Vec<Draft>) -
         }
         return Step::Fork { base: None, drafts };
     };
-    let drafts: Vec<Draft> = drafts.into_iter().skip(start).collect();
+    // The note of the export follows the replayed events, and stays out of the unified session
+    let noted = drafts.get(start).is_some_and(
+        |draft| matches!((&draft.body, note), (Body::User(user), Some(note)) if user.text == note),
+    );
+    let drafts: Vec<Draft> = drafts
+        .into_iter()
+        .skip(start + usize::from(noted))
+        .collect();
     let advanced = ours.len() > exported;
     let base = if advanced {
         exported.checked_sub(1).map(|index| ours[index].id.clone())

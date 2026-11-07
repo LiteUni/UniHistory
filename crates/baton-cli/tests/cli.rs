@@ -30,8 +30,13 @@ impl Home {
 
     // Agents keep their stores under HOME on Unix and USERPROFILE on Windows
     fn baton(&self, args: &[&str]) -> String {
+        self.baton_with(args, &[])
+    }
+
+    fn baton_with(&self, args: &[&str], envs: &[(&str, &str)]) -> String {
         let output = Command::new(env!("CARGO_BIN_EXE_baton"))
             .args(args)
+            .envs(envs.iter().copied())
             .current_dir(self.project())
             .env("HOME", self.dir.path())
             .env("USERPROFILE", self.dir.path())
@@ -661,7 +666,9 @@ fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
         target.to_str().unwrap(),
     ]);
     assert!(
-        output.contains("restored ") && output.contains(&format!("new     {session}")),
+        output.contains("restored ")
+            && output.contains("  from ")
+            && output.contains(&format!("new     {session}")),
         "{output}"
     );
     let status = |dir: &Path| git(dir, &["status", "--porcelain=v2", "--branch"]);
@@ -676,6 +683,26 @@ fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
     assert!(
         shown.contains(&format!("cwd      {}", restored.join("sub").display())),
         "the session moves along with its repository: {shown}"
+    );
+    let note = "Note from baton: the project directory moved from";
+    let claude_id = receiver.export(&session, "claude");
+    let transcript = fs::read_to_string(receiver.claude_transcript(&claude_id)).unwrap();
+    assert_eq!(
+        transcript.matches(note).count(),
+        1,
+        "the agent learns that the paths above moved"
+    );
+    receiver.baton(&["import"]);
+    assert!(
+        !receiver.baton(&["show", &session]).contains(note),
+        "reading the export back leaves the note out, so later bundles still merge"
+    );
+    let again = receiver.export(&session, "claude");
+    let transcript = fs::read_to_string(receiver.claude_transcript(&again)).unwrap();
+    assert_eq!(
+        transcript.matches(note).count(),
+        1,
+        "every export tells the agent"
     );
 
     let error = Command::new(env!("CARGO_BIN_EXE_baton"))
@@ -692,6 +719,22 @@ fn bundles_restore_the_exact_repository_state_in_a_new_directory() {
     assert!(
         !error.status.success(),
         "an existing directory is never written into"
+    );
+
+    let listed = sender.path("listed.baton");
+    let sub = native_directory(&repository.join("sub"));
+    let output = sender.baton(&[
+        "pack",
+        "--cwd",
+        sub.to_str().unwrap(),
+        "--sessions-only",
+        "--output",
+        listed.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        output.trim(),
+        session,
+        "--cwd packs the sessions of a directory"
     );
 
     let whole = sender.path("whole.baton");
@@ -968,4 +1011,560 @@ fn a_tampered_workspace_bundle_changes_nothing() {
         !target.exists() && !receiver.path("baton/sessions").exists(),
         "a bad event is refused before the workspace is restored"
     );
+}
+
+// Settings for git in tests that set up submodules and Git LFS: an identity, HOME for global settings, and local paths as submodule remotes
+const GIT_SETUP: [(&str, &str); 7] = [
+    ("GIT_AUTHOR_NAME", "test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.com"),
+    ("GIT_COMMITTER_NAME", "test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.com"),
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "protocol.file.allow"),
+    ("GIT_CONFIG_VALUE_0", "always"),
+];
+
+// Runs git in `dir` with the global settings of `home`
+fn git_at(home: &Home, dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .envs(GIT_SETUP)
+        .env("HOME", home.dir.path())
+        .env("USERPROFILE", home.dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+// The members of a bundle by name
+fn members(bundle: &Path) -> std::collections::HashMap<String, Vec<u8>> {
+    use std::io::Read;
+
+    use ruzstd::decoding::StreamingDecoder;
+
+    let file = fs::File::open(bundle).unwrap();
+    let mut archive = tar::Archive::new(StreamingDecoder::new(file).unwrap());
+    let mut members = std::collections::HashMap::new();
+    for entry in archive.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let name = entry.path().unwrap().to_string_lossy().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        members.insert(name, bytes);
+    }
+    members
+}
+
+#[test]
+fn bundles_restore_into_a_worktree_of_an_existing_clone() {
+    let sender = Home::new();
+    let repository = dirty_repository(&sender);
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let bundle = sender.path("work.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+
+    let receiver = Home::new();
+    let clone = receiver.path("clone");
+    git(
+        receiver.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            sender.path("origin.git").to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let branch = git(&repository, &["branch", "--show-current"])
+        .trim()
+        .to_owned();
+    if git(&clone, &["branch", "--list", &branch]).is_empty() {
+        git(&clone, &["branch", &branch]);
+    }
+    // A worktree of the clone whose directory is away, like one on an unmounted drive
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            receiver.path("away").to_str().unwrap(),
+        ],
+    );
+    fs::rename(receiver.path("away"), receiver.path("put away")).unwrap();
+    // A bundle whose git part breaks off fails once the restore has begun in the clone
+    let broken = tamper(&bundle, "broken.baton", |member, bytes| {
+        if member == "workspace/repo.bundle" {
+            bytes[..bytes.len() / 2].to_vec()
+        } else {
+            bytes
+        }
+    });
+    let state = || {
+        (
+            git(&clone, &["worktree", "list", "--porcelain"]),
+            git(&clone, &["for-each-ref"]),
+        )
+    };
+    let crowded = state();
+    let target = receiver.path("my worktree.lock");
+    let refused = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            broken.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+            "--worktree-of",
+            clone.to_str().unwrap(),
+        ])
+        .env("HOME", receiver.dir.path())
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success() && state() == crowded && !target.exists(),
+        "a failed restore changes nothing, not even records of other worktrees"
+    );
+    let before = git(&clone, &["for-each-ref"]);
+    let output = receiver.baton(&[
+        "unpack",
+        bundle.to_str().unwrap(),
+        "--into",
+        target.to_str().unwrap(),
+        "--worktree-of",
+        clone.to_str().unwrap(),
+    ]);
+    assert!(
+        output.contains(&format!("branch   baton/{branch}")),
+        "a branch the clone already has stays untouched: {output}"
+    );
+    let status = |dir: &Path| {
+        let status = git(dir, &["status", "--porcelain=v2", "--branch"]);
+        status.replace(
+            &format!("# branch.head baton/{branch}\n"),
+            &format!("# branch.head {branch}\n"),
+        )
+    };
+    assert_eq!(status(&target), status(&repository));
+    let after = git(&clone, &["for-each-ref"]);
+    assert_eq!(
+        after
+            .lines()
+            .filter(|line| !line.ends_with(&format!("refs/heads/baton/{branch}")))
+            .collect::<Vec<_>>(),
+        before.lines().collect::<Vec<_>>(),
+        "the clone only gains the new branch"
+    );
+    assert!(git(&clone, &["worktree", "list"]).contains("my worktree.lock"));
+}
+
+#[test]
+fn bundles_restore_submodules_from_their_remotes() {
+    let sender = Home::new();
+    let library = sender.path("library.git");
+    let work = sender.path("library");
+    git_at(
+        &sender,
+        sender.dir.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            library.to_str().unwrap(),
+        ],
+    );
+    git_at(
+        &sender,
+        sender.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            library.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    fs::write(work.join("lib.txt"), "one\n").unwrap();
+    git_at(&sender, &work, &["add", "--all"]);
+    git_at(&sender, &work, &["commit", "--quiet", "-m", "one"]);
+    git_at(&sender, &work, &["push", "--quiet", "origin", "HEAD:main"]);
+    let repository = sender.path("repository");
+    git_at(
+        &sender,
+        sender.dir.path(),
+        &[
+            "init",
+            "--quiet",
+            "-b",
+            "main",
+            repository.to_str().unwrap(),
+        ],
+    );
+    git_at(
+        &sender,
+        &repository,
+        &[
+            "submodule",
+            "add",
+            "--quiet",
+            "--name",
+            "shared library",
+            library.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    git_at(
+        &sender,
+        &repository,
+        &["commit", "--quiet", "-m", "with a submodule"],
+    );
+    // The submodule moves on without the superproject staging it
+    fs::write(work.join("lib.txt"), "two\n").unwrap();
+    git_at(&sender, &work, &["commit", "--quiet", "-am", "two"]);
+    git_at(&sender, &work, &["push", "--quiet", "origin", "HEAD:main"]);
+    git_at(
+        &sender,
+        &repository.join("lib"),
+        &["pull", "--quiet", "origin", "main"],
+    );
+    let cwd = native_directory(&repository);
+    write_pi(
+        &sender,
+        &[
+            header(cwd.to_str().unwrap()),
+            ask("a1", None, 1, "where were we"),
+        ],
+    );
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let bundle = sender.path("work.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+
+    let receiver = Home::new();
+    let target = receiver.path("restored");
+    receiver.baton_with(
+        &[
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+        ],
+        &GIT_SETUP,
+    );
+    let status = |dir: &Path| git_at(&receiver, dir, &["status", "--porcelain=v2", "--branch"]);
+    assert_eq!(status(&target), status(&repository));
+    assert_eq!(
+        fs::read_to_string(target.join("lib/lib.txt")).unwrap(),
+        "two\n"
+    );
+
+    // As a worktree of an existing clone too, which git could not move once its submodules are in
+    let other = Home::new();
+    let clone = other.path("clone");
+    git_at(
+        &other,
+        other.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            repository.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let worktree = other.path("worktree");
+    // A submodule that cannot be fetched fails the restore after the worktree, its branch and the submodule settings were made
+    let clone_state = || {
+        (
+            fs::read_to_string(clone.join(".git/config")).unwrap(),
+            git_at(&other, &clone, &["worktree", "list", "--porcelain"]),
+            git_at(&other, &clone, &["for-each-ref"]),
+        )
+    };
+    let before = clone_state();
+    let failed = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            worktree.to_str().unwrap(),
+            "--worktree-of",
+            clone.to_str().unwrap(),
+        ])
+        .env("HOME", other.dir.path())
+        .env("BATON_HOME", other.path("baton"))
+        .env("BATON_CACHE_DIR", other.path("cache"))
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "file remotes are off by default");
+    assert!(
+        clone_state() == before && !worktree.exists(),
+        "a failed restore leaves the clone as it was"
+    );
+    other.baton_with(
+        &[
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            worktree.to_str().unwrap(),
+            "--worktree-of",
+            clone.to_str().unwrap(),
+        ],
+        &GIT_SETUP,
+    );
+    let renamed = status(&worktree).replace("# branch.head baton/main\n", "# branch.head main\n");
+    assert_eq!(renamed, status(&repository));
+    assert_eq!(
+        fs::read_to_string(worktree.join("lib/lib.txt")).unwrap(),
+        "two\n"
+    );
+
+    fs::write(repository.join("lib/lib.txt"), "local\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "pack",
+            &session,
+            "--output",
+            sender.path("dirty.baton").to_str().unwrap(),
+        ])
+        .env("BATON_HOME", sender.path("baton"))
+        .env("BATON_CACHE_DIR", sender.path("cache"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("changes in a submodule"),
+        "{error}"
+    );
+}
+
+#[test]
+fn bundles_carry_git_lfs_objects_the_receiver_cannot_fetch() {
+    let lfs = Command::new("git").args(["lfs", "version"]).output();
+    if lfs.is_err() || lfs.is_ok_and(|output| !output.status.success()) {
+        eprintln!("skipped: git-lfs is not installed");
+        return;
+    }
+    let sender = Home::new();
+    git_at(
+        &sender,
+        sender.dir.path(),
+        &["lfs", "install", "--skip-repo"],
+    );
+    let repository = sender.path("repository");
+    git_at(
+        &sender,
+        sender.dir.path(),
+        &[
+            "init",
+            "--quiet",
+            "-b",
+            "main",
+            repository.to_str().unwrap(),
+        ],
+    );
+    git_at(&sender, &repository, &["lfs", "track", "*.bin"]);
+    fs::write(repository.join("large.bin"), "committed\n").unwrap();
+    git_at(&sender, &repository, &["add", "--all"]);
+    git_at(&sender, &repository, &["commit", "--quiet", "-m", "large"]);
+    // An ordinary file may hold the text of a pointer on purpose
+    let pointer = git_at(&sender, &repository, &["cat-file", "-p", "HEAD:large.bin"]);
+    fs::write(repository.join("pointer.txt"), pointer).unwrap();
+    // Edits of the same size, staged and then not, which only a content check notices
+    fs::write(repository.join("large.bin"), "staged!!!\n").unwrap();
+    git_at(&sender, &repository, &["add", "large.bin"]);
+    fs::write(repository.join("large.bin"), "edited!!!\n").unwrap();
+    fs::write(repository.join("new.bin"), "untracked\n").unwrap();
+    let cwd = native_directory(&repository);
+    write_pi(
+        &sender,
+        &[
+            header(cwd.to_str().unwrap()),
+            ask("a1", None, 1, "where were we"),
+        ],
+    );
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let objects = |dir: &Path| {
+        let mut files = git_directory(dir);
+        files.retain(|(path, _)| !path.ends_with("lfs/tmp"));
+        files
+    };
+    let before = objects(&repository);
+    let bundle = sender.path("work.baton");
+    sender.baton(&["pack", &session, "--output", bundle.to_str().unwrap()]);
+    assert!(
+        objects(&repository) == before,
+        "packing keeps Git LFS objects out of the repository"
+    );
+    let carried = members(&bundle)
+        .into_keys()
+        .filter(|name| name.starts_with("lfs/"))
+        .count();
+    assert_eq!(
+        carried, 4,
+        "the committed, staged, edited and new contents go along"
+    );
+
+    let receiver = Home::new();
+    let target = receiver.path("restored");
+    let unfilled = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            bundle.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+        ])
+        .env("HOME", receiver.dir.path())
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !unfilled.status.success() && !target.exists(),
+        "pointer files never pass for content"
+    );
+    receiver.baton(&[
+        "unpack",
+        bundle.to_str().unwrap(),
+        "--into",
+        target.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        fs::read_to_string(target.join("large.bin")).unwrap(),
+        "edited!!!\n"
+    );
+    assert_eq!(
+        fs::read_to_string(target.join("new.bin")).unwrap(),
+        "untracked\n"
+    );
+    let status =
+        |home: &Home, dir: &Path| git_at(home, dir, &["status", "--porcelain=v2", "--branch"]);
+    assert_eq!(status(&receiver, &target), status(&sender, &repository));
+    git_at(&receiver, &target, &["lfs", "fsck"]);
+}
+
+#[test]
+fn incremental_bundles_carry_only_what_the_earlier_one_lacks() {
+    let sender = Home::new();
+    let repository = dirty_repository(&sender);
+    sender.baton(&["import"]);
+    let session = sender.sessions().remove(0);
+    let first = sender.path("first.baton");
+    sender.baton(&["pack", &session, "--output", first.to_str().unwrap()]);
+    fs::write(repository.join("a.txt"), "one more time\n").unwrap();
+    git(&repository, &["commit", "--quiet", "-am", "later"]);
+    append(&sender.pi_file(), &[answer("a2", "a1", 2, "right here")]);
+    sender.baton(&["import"]);
+    let second = sender.path("second.baton");
+    sender.baton(&[
+        "pack",
+        &session,
+        "--since",
+        first.to_str().unwrap(),
+        "--output",
+        second.to_str().unwrap(),
+    ]);
+    let carried = members(&second);
+    let events = &carried[&format!("sessions/{session}/events.jsonl")];
+    assert_eq!(
+        events.iter().filter(|&&byte| byte == b'\n').count(),
+        1,
+        "only the new event goes along"
+    );
+    let manifest: Value = serde_json::from_slice(&members(&first)["manifest.json"]).unwrap();
+    let earlier_head = manifest["workspace"]["head"].as_str().unwrap();
+    let repository_bundle = String::from_utf8_lossy(&carried["workspace/repo.bundle"]).into_owned();
+    assert!(
+        repository_bundle.contains(&format!("\n-{earlier_head}")),
+        "the git bundle builds on the earlier snapshot instead of repeating its commits"
+    );
+
+    let receiver = Home::new();
+    receiver.baton(&[
+        "unpack",
+        first.to_str().unwrap(),
+        "--into",
+        receiver.path("first").to_str().unwrap(),
+    ]);
+    let target = receiver.path("restored");
+    let alone = Command::new(env!("CARGO_BIN_EXE_baton"))
+        .args([
+            "unpack",
+            second.to_str().unwrap(),
+            "--into",
+            target.to_str().unwrap(),
+        ])
+        .env("BATON_HOME", receiver.path("baton"))
+        .env("BATON_CACHE_DIR", receiver.path("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        !alone.status.success(),
+        "an incremental bundle needs the earlier one"
+    );
+    let output = receiver.baton(&[
+        "unpack",
+        second.to_str().unwrap(),
+        "--since",
+        first.to_str().unwrap(),
+        "--into",
+        target.to_str().unwrap(),
+    ]);
+    assert!(
+        output.contains(&format!("update  {session}  +1")),
+        "the continuation appends to the session the first bundle brought: {output}"
+    );
+    let status = |dir: &Path| git(dir, &["status", "--porcelain=v2", "--branch"]);
+    assert_eq!(status(&target), status(&repository));
+    assert!(receiver.baton(&["show", &session]).contains("right here"));
+
+    // Packing on top of an unchanged repository, and on top of a bundle without one
+    let complete = sender.path("complete.baton");
+    let unchanged = sender.path("unchanged.baton");
+    let bare = sender.path("bare.baton");
+    let on_bare = sender.path("on-bare.baton");
+    let output = |path: &PathBuf| path.to_str().unwrap().to_owned();
+    sender.baton(&["pack", &session, "--output", &output(&complete)]);
+    sender.baton(&[
+        "pack",
+        &session,
+        "--since",
+        &output(&complete),
+        "--output",
+        &output(&unchanged),
+    ]);
+    sender.baton(&[
+        "pack",
+        &session,
+        "--sessions-only",
+        "--output",
+        &output(&bare),
+    ]);
+    sender.baton(&[
+        "pack",
+        &session,
+        "--since",
+        &output(&bare),
+        "--output",
+        &output(&on_bare),
+    ]);
+    let other = Home::new();
+    other.baton(&[
+        "unpack",
+        &output(&on_bare),
+        "--since",
+        &output(&bare),
+        "--into",
+        &output(&other.path("restored")),
+    ]);
+    assert_eq!(status(&other.path("restored")), status(&repository));
 }
