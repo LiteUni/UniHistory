@@ -1,0 +1,22 @@
+[package]
+name = "unihistory-provider-afterchat"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+unihistory-adapter-support.workspace = true
+unihistory-core.workspace = true
+uuid.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

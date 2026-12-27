@@ -1,0 +1,20 @@
+[package]
+name = "unihistory-provider-vibe"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base16ct.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+unihistory-adapter-support.workspace = true
+unihistory-core.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

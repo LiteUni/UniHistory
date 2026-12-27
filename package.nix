@@ -1,11 +1,16 @@
 {
   lib,
   pkgs,
+  enableAfterchat ? true,
 }: let
   version = (lib.importTOML ./Cargo.toml).workspace.package.version;
   workspaceCrates = builtins.attrNames cargoNix.workspaceMembers;
+  crateDirFor = name:
+    if lib.hasPrefix "unihistory-provider-" name
+    then ./crates/providers + "/${lib.removePrefix "unihistory-provider-" name}"
+    else ./crates + "/${name}";
   crateSrc = name: let
-    crateDir = ./crates + "/${name}";
+    crateDir = crateDirFor name;
   in
     lib.fileset.toSource {
       root = crateDir;
@@ -16,6 +21,7 @@
     };
   cargoNix = import ./Cargo.nix {
     inherit pkgs;
+    rootFeatures = lib.optionals enableAfterchat ["default"];
     defaultCrateOverrides =
       pkgs.defaultCrateOverrides
       // lib.genAttrs workspaceCrates (
@@ -52,7 +58,13 @@ in
       // {
         description = "Keep coding agent conversations in one append-only history and continue them in any agent.";
         homepage = "https://github.com/LiteUni/UniHistory";
-        license = lib.licenses.mit;
+        license =
+          if enableAfterchat
+          then [
+            lib.licenses.mit
+            lib.licenses.agpl3Only
+          ]
+          else lib.licenses.mit;
         mainProgram = "unihistory";
         platforms = [
           "x86_64-linux"

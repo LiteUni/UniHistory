@@ -22,7 +22,12 @@ pub(crate) fn run(
             "RikkaHub runs on Android: add the session to a backup with `unihistory export --to rikkahub --backup <file>` and restore that backup in the app"
         );
     }
-    let (provider, adapter) = export::destination(agent, provider, None)?;
+    if agent == Agent::Afterchat {
+        bail!(
+            "AfterChat exports static Markdown files and ZIP archives: write the session with `unihistory export --to afterchat --path <path>`"
+        );
+    }
+    let (provider, adapter) = export::destination(agent, provider, None, None)?;
     // Only a running daemon opens the agent, so without one nothing is exported.
     let paseo = match provider {
         Some(provider) => {

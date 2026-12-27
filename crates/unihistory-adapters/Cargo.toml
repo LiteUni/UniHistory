@@ -4,23 +4,49 @@ version.workspace = true
 edition.workspace = true
 description.workspace = true
 repository.workspace = true
-license.workspace = true
+license = "MIT"
 publish.workspace = true
+
+[features]
+default = ["afterchat"]
+afterchat = ["dep:unihistory-provider-afterchat"]
 
 [dependencies]
 anyhow.workspace = true
-base16ct.workspace = true
-base64.workspace = true
-unihistory-core.workspace = true
-jiff.workspace = true
-md-5.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
+unihistory-adapter-support.workspace = true
+unihistory-core.workspace = true
+unihistory-provider-afterchat = { workspace = true, optional = true }
+unihistory-provider-antigravity.workspace = true
+unihistory-provider-claude.workspace = true
+unihistory-provider-codex.workspace = true
+unihistory-provider-copilot.workspace = true
+unihistory-provider-cursor.workspace = true
+unihistory-provider-devin.workspace = true
+unihistory-provider-dsh.workspace = true
+unihistory-provider-grok.workspace = true
+unihistory-provider-hermes.workspace = true
+unihistory-provider-kimi.workspace = true
+unihistory-provider-mastracode.workspace = true
+unihistory-provider-muse.workspace = true
+unihistory-provider-opencode.workspace = true
+unihistory-provider-openhands.workspace = true
+unihistory-provider-paseo.workspace = true
+unihistory-provider-pi.workspace = true
+unihistory-provider-qwen.workspace = true
+unihistory-provider-rikkahub.workspace = true
+unihistory-provider-vibe.workspace = true
+unihistory-provider-zcode.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+base16ct.workspace = true
+base64.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
 zip.workspace = true
-zstd.workspace = true
 
 [lints]
 workspace = true

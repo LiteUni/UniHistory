@@ -8,10 +8,11 @@ use std::slice;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Map, Value};
+use unihistory_adapter_support::{files, sqlite};
 use unihistory_core::{Agent, Link, NativeSession, Progress, Stamp, UniHistory, journal};
+use unihistory_provider_vibe as vibe;
 
-use crate::support::{files, sqlite};
-use crate::{registry, vibe};
+use crate::registry;
 
 const LEGACY_SYNTHETIC_PREFIX: &str = "baton-synthetic-";
 const SYNTHETIC_PREFIX: &str = "unihistory-synthetic-";
@@ -65,7 +66,8 @@ pub fn migrate_exports(history: &UniHistory) -> Result<usize> {
             | Agent::Qwen
             | Agent::Kimi
             | Agent::Paseo
-            | Agent::Rikkahub => {}
+            | Agent::Rikkahub
+            | Agent::Afterchat => {}
         }
     }
 

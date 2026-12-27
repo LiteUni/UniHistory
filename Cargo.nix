@@ -43,6 +43,16 @@ rec {
   # You can override the features with
   # workspaceMembers."${crateName}".build.override { features = [ "default" "feature1" ... ]; }.
   workspaceMembers = {
+    "unihistory-adapter-support" = rec {
+      packageId = "unihistory-adapter-support";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-adapter-support";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "unihistory-adapters" = rec {
       packageId = "unihistory-adapters";
       build = internal.buildRustCrateWithFeatures {
@@ -77,6 +87,216 @@ rec {
       packageId = "unihistory-core";
       build = internal.buildRustCrateWithFeatures {
         packageId = "unihistory-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-afterchat" = rec {
+      packageId = "unihistory-provider-afterchat";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-afterchat";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-antigravity" = rec {
+      packageId = "unihistory-provider-antigravity";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-antigravity";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-claude" = rec {
+      packageId = "unihistory-provider-claude";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-claude";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-codex" = rec {
+      packageId = "unihistory-provider-codex";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-codex";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-copilot" = rec {
+      packageId = "unihistory-provider-copilot";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-copilot";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-cursor" = rec {
+      packageId = "unihistory-provider-cursor";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-cursor";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-devin" = rec {
+      packageId = "unihistory-provider-devin";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-devin";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-dsh" = rec {
+      packageId = "unihistory-provider-dsh";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-dsh";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-grok" = rec {
+      packageId = "unihistory-provider-grok";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-grok";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-hermes" = rec {
+      packageId = "unihistory-provider-hermes";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-hermes";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-kimi" = rec {
+      packageId = "unihistory-provider-kimi";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-kimi";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-mastracode" = rec {
+      packageId = "unihistory-provider-mastracode";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-mastracode";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-muse" = rec {
+      packageId = "unihistory-provider-muse";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-muse";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-opencode" = rec {
+      packageId = "unihistory-provider-opencode";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-opencode";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-openhands" = rec {
+      packageId = "unihistory-provider-openhands";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-openhands";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-paseo" = rec {
+      packageId = "unihistory-provider-paseo";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-paseo";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-pi" = rec {
+      packageId = "unihistory-provider-pi";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-pi";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-qwen" = rec {
+      packageId = "unihistory-provider-qwen";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-qwen";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-rikkahub" = rec {
+      packageId = "unihistory-provider-rikkahub";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-rikkahub";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-vibe" = rec {
+      packageId = "unihistory-provider-vibe";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-vibe";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "unihistory-provider-zcode" = rec {
+      packageId = "unihistory-provider-zcode";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "unihistory-provider-zcode";
       };
 
       # Debug support which might change between releases.
@@ -2481,12 +2701,12 @@ rec {
         ];
 
       };
-      "unihistory-adapters" = rec {
-        crateName = "unihistory-adapters";
+      "unihistory-adapter-support" = rec {
+        crateName = "unihistory-adapter-support";
         version = "0.1.0";
         edition = "2024";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-adapters; };
-        libName = "unihistory_adapters";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-adapter-support; };
+        libName = "unihistory_adapter_support";
         dependencies = [
           {
             name = "anyhow";
@@ -2507,11 +2727,6 @@ rec {
           {
             name = "jiff";
             packageId = "jiff";
-          }
-          {
-            name = "md-5";
-            packageId = "md-5";
-            usesDefaultFeatures = false;
           }
           {
             name = "rusqlite";
@@ -2545,10 +2760,128 @@ rec {
             features = [ "std" "v4" "v5" "v7" ];
           }
           {
-            name = "zip";
-            packageId = "zip";
+            name = "zstd";
+            packageId = "zstd";
             usesDefaultFeatures = false;
-            features = [ "deflate-flate2-zlib-rs" ];
+          }
+        ];
+
+      };
+      "unihistory-adapters" = rec {
+        crateName = "unihistory-adapters";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-adapters; };
+        libName = "unihistory_adapters";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "unihistory-provider-afterchat";
+            packageId = "unihistory-provider-afterchat";
+            optional = true;
+          }
+          {
+            name = "unihistory-provider-antigravity";
+            packageId = "unihistory-provider-antigravity";
+          }
+          {
+            name = "unihistory-provider-claude";
+            packageId = "unihistory-provider-claude";
+          }
+          {
+            name = "unihistory-provider-codex";
+            packageId = "unihistory-provider-codex";
+          }
+          {
+            name = "unihistory-provider-copilot";
+            packageId = "unihistory-provider-copilot";
+          }
+          {
+            name = "unihistory-provider-cursor";
+            packageId = "unihistory-provider-cursor";
+          }
+          {
+            name = "unihistory-provider-devin";
+            packageId = "unihistory-provider-devin";
+          }
+          {
+            name = "unihistory-provider-dsh";
+            packageId = "unihistory-provider-dsh";
+          }
+          {
+            name = "unihistory-provider-grok";
+            packageId = "unihistory-provider-grok";
+          }
+          {
+            name = "unihistory-provider-hermes";
+            packageId = "unihistory-provider-hermes";
+          }
+          {
+            name = "unihistory-provider-kimi";
+            packageId = "unihistory-provider-kimi";
+          }
+          {
+            name = "unihistory-provider-mastracode";
+            packageId = "unihistory-provider-mastracode";
+          }
+          {
+            name = "unihistory-provider-muse";
+            packageId = "unihistory-provider-muse";
+          }
+          {
+            name = "unihistory-provider-opencode";
+            packageId = "unihistory-provider-opencode";
+          }
+          {
+            name = "unihistory-provider-openhands";
+            packageId = "unihistory-provider-openhands";
+          }
+          {
+            name = "unihistory-provider-paseo";
+            packageId = "unihistory-provider-paseo";
+          }
+          {
+            name = "unihistory-provider-pi";
+            packageId = "unihistory-provider-pi";
+          }
+          {
+            name = "unihistory-provider-qwen";
+            packageId = "unihistory-provider-qwen";
+          }
+          {
+            name = "unihistory-provider-rikkahub";
+            packageId = "unihistory-provider-rikkahub";
+          }
+          {
+            name = "unihistory-provider-vibe";
+            packageId = "unihistory-provider-vibe";
+          }
+          {
+            name = "unihistory-provider-zcode";
+            packageId = "unihistory-provider-zcode";
           }
           {
             name = "zstd";
@@ -2556,7 +2889,46 @@ rec {
             usesDefaultFeatures = false;
           }
         ];
-
+        devDependencies = [
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate-flate2-zlib-rs" ];
+          }
+        ];
+        features = {
+          "afterchat" = [ "dep:unihistory-provider-afterchat" ];
+          "default" = [ "afterchat" ];
+        };
+        resolvedDefaultFeatures = [ "afterchat" "default" ];
       };
       "unihistory-bundle" = rec {
         crateName = "unihistory-bundle";
@@ -2604,6 +2976,7 @@ rec {
           {
             name = "unihistory-adapters";
             packageId = "unihistory-adapters";
+            usesDefaultFeatures = false;
           }
           {
             name = "unihistory-core";
@@ -2643,6 +3016,7 @@ rec {
           {
             name = "unihistory-adapters";
             packageId = "unihistory-adapters";
+            usesDefaultFeatures = false;
           }
           {
             name = "unihistory-bundle";
@@ -2682,7 +3056,11 @@ rec {
             usesDefaultFeatures = false;
           }
         ];
-
+        features = {
+          "afterchat" = [ "unihistory-adapters/afterchat" ];
+          "default" = [ "afterchat" ];
+        };
+        resolvedDefaultFeatures = [ "afterchat" "default" ];
       };
       "unihistory-core" = rec {
         crateName = "unihistory-core";
@@ -2760,6 +3138,813 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "unihistory-provider-afterchat" = rec {
+        crateName = "unihistory-provider-afterchat";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/afterchat; };
+        libName = "unihistory_provider_afterchat";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate-flate2-zlib-rs" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-antigravity" = rec {
+        crateName = "unihistory-provider-antigravity";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/antigravity; };
+        libName = "unihistory_provider_antigravity";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "unihistory-provider-claude" = rec {
+        crateName = "unihistory-provider-claude";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/claude; };
+        libName = "unihistory_provider_claude";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-codex" = rec {
+        crateName = "unihistory-provider-codex";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/codex; };
+        libName = "unihistory_provider_codex";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-copilot" = rec {
+        crateName = "unihistory-provider-copilot";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/copilot; };
+        libName = "unihistory_provider_copilot";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-cursor" = rec {
+        crateName = "unihistory-provider-cursor";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/cursor; };
+        libName = "unihistory_provider_cursor";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "md-5";
+            packageId = "md-5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "unihistory-provider-devin" = rec {
+        crateName = "unihistory-provider-devin";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/devin; };
+        libName = "unihistory_provider_devin";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-dsh" = rec {
+        crateName = "unihistory-provider-dsh";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/dsh; };
+        libName = "unihistory_provider_dsh";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "unihistory-provider-grok" = rec {
+        crateName = "unihistory-provider-grok";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/grok; };
+        libName = "unihistory_provider_grok";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-hermes" = rec {
+        crateName = "unihistory-provider-hermes";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/hermes; };
+        libName = "unihistory_provider_hermes";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-kimi" = rec {
+        crateName = "unihistory-provider-kimi";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/kimi; };
+        libName = "unihistory_provider_kimi";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-mastracode" = rec {
+        crateName = "unihistory-provider-mastracode";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/mastracode; };
+        libName = "unihistory_provider_mastracode";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-muse" = rec {
+        crateName = "unihistory-provider-muse";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/muse; };
+        libName = "unihistory_provider_muse";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-opencode" = rec {
+        crateName = "unihistory-provider-opencode";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/opencode; };
+        libName = "unihistory_provider_opencode";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-openhands" = rec {
+        crateName = "unihistory-provider-openhands";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/openhands; };
+        libName = "unihistory_provider_openhands";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "unihistory-provider-paseo" = rec {
+        crateName = "unihistory-provider-paseo";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/paseo; };
+        libName = "unihistory_provider_paseo";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-pi" = rec {
+        crateName = "unihistory-provider-pi";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/pi; };
+        libName = "unihistory_provider_pi";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-qwen" = rec {
+        crateName = "unihistory-provider-qwen";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/qwen; };
+        libName = "unihistory_provider_qwen";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+        ];
+
+      };
+      "unihistory-provider-rikkahub" = rec {
+        crateName = "unihistory-provider-rikkahub";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/rikkahub; };
+        libName = "unihistory_provider_rikkahub";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate-flate2-zlib-rs" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-vibe" = rec {
+        crateName = "unihistory-provider-vibe";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/vibe; };
+        libName = "unihistory_provider_vibe";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+        ];
+
+      };
+      "unihistory-provider-zcode" = rec {
+        crateName = "unihistory-provider-zcode";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/providers/zcode; };
+        libName = "unihistory_provider_zcode";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "unihistory-adapter-support";
+            packageId = "unihistory-adapter-support";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
           }
         ];
 

@@ -1,6 +1,10 @@
 //! End-to-end runs of the `unihistory` binary against isolated agent stores: incremental imports, backflow, forks and materialization.
 
 #[cfg(test)]
+mod afterchat;
+#[cfg(all(test, not(feature = "afterchat")))]
+mod afterchat_disabled;
+#[cfg(test)]
 mod bundle;
 #[cfg(test)]
 mod migration;

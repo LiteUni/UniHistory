@@ -31,6 +31,7 @@ Keep the conversations of your coding agents in one append-only history, back it
 | [Paseo](https://github.com/getpaseo/paseo) | `paseo` | Read / Write |
 | [RikkaHub](https://github.com/rikkahub/rikkahub) | `rikkahub` | Read / Write |
 | [ZCode](https://github.com/zai-org/ZCode) | `zcode` | Read / Write |
+| [AfterChat](https://github.com/AfterThink/AfterChat-Script) | `afterchat` | Read / Write |
 
 ## Install
 
@@ -44,19 +45,21 @@ Keep the conversations of your coding agents in one append-only history, back it
 ```sh
 unihistory import [--agent omp] [--path <path>]      # read new and changed sessions
 unihistory import --agent rikkahub --path <file>     # read the conversations of a RikkaHub backup
+unihistory import --agent afterchat --path <path>    # read AfterChat Markdown files or a ZIP export
 unihistory list [--cwd [<dir>]] [--agent omp]
 unihistory show <id>
 unihistory export <id> --to claude [--cwd <dir>]     # write a new Claude Code session and print its id
 unihistory export <id> --to paseo --provider claude  # write it for Claude Code, then register it in Paseo
 unihistory export <id> --to rikkahub --backup <file> # add the session to a RikkaHub backup
+unihistory export <id> --to afterchat --path <path>  # write the session to an AfterChat file, directory, or ZIP archive
 unihistory resume <id> --in codex [--cwd <dir>]      # export, then open it in Codex
-unihistory materialize --in omp --in claude          # write every session into each agent, in the matching local project
+unihistory materialize --in omp --in claude [--path <path>] # write every session into each agent, in the matching local project
 unihistory pack [<id>...] [--cwd [<dir>]] [--import] -o <file> [--sessions-only | --self-contained] [--since <file>]
-unihistory unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [--sessions-only] [--in <agent>] [--backup <file>]
+unihistory unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [--sessions-only] [--in <agent>] [--backup <file>] [--path <path>]
 unihistory migrate                                   # upgrade a data directory written by an older unihistory to the current format
 ```
 
-`<id>` is a unihistory session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first.
+`<id>` is a unihistory session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first; for `afterchat:<id>`, import the file, directory, or archive first.
 
 ### Syncing and continuing
 
@@ -66,7 +69,7 @@ unihistory migrate                                   # upgrade a data directory 
 - The data directory only ever gains files and session ids derive from the native session, so machines sync by copying files between data directories (for example through a git repository); a session continued on two machines keeps both branches, the newest is active and `unihistory show` lists the others.
 - `export`, `resume`, and `materialize` place a session in the checkout under `UNIHISTORY_PROJECTS` with the same git identity (the git remote, `origin` preferred, or the root commit when either side has no remote, where the directory inside the repository already exists), falling back to `UNIHISTORY_PATH_MAP` and then the recorded directory; `list --cwd` also matches sessions recorded under another machine's path of the same repository.
 - `unihistory pack` bundles sessions (every session in the current directory tree when neither `<id>` nor `--cwd` is given) into a zstd-compressed tar archive, printing only the packed session ids on stdout. Pass `--import` to import every agent first. Unless `--sessions-only` is given, the archive also carries the workspace state (`HEAD`, index, non-ignored files, submodule commits, Git LFS objects, and local agent memory) while leaving the sender's repository untouched; `--self-contained` includes full history instead of relying on the upstream remote, and `--since <file>` carries only what an earlier complete bundle lacks.
-- `unihistory unpack` verifies the bundle and its workspace snapshot before merging sessions or writing to `--into <dir>` (or adding a new worktree under `--worktree-of <dir>`). Restoring a bundle with Git LFS objects requires `git-lfs`. Pass `--in <agent>` (repeatable) to materialize the unpacked sessions into those agents at the restored path, and `--backup <file>` when `--in rikkahub` is selected.
+- `unihistory unpack` verifies the bundle and its workspace snapshot before merging sessions or writing to `--into <dir>` (or adding a new worktree under `--worktree-of <dir>`). Restoring a bundle with Git LFS objects requires `git-lfs`. Pass `--in <agent>` (repeatable) to materialize the unpacked sessions into those agents at the restored path, `--backup <file>` when `--in rikkahub` is selected, and `--path <path>` when `--in afterchat` is selected.
 
 ## Configuration
 
@@ -78,7 +81,7 @@ unihistory migrate                                   # upgrade a data directory 
 | `UNIHISTORY_PROJECTS` | `PATH`-separated directories searched up to three levels deep for matching git checkouts |
 | `UNIHISTORY_PATH_MAP` | `PATH`-separated `from=to` path prefix pairs used when no checkout matches (for example `/root/repos=/Users/me/repos`) |
 | `RAYON_NUM_THREADS` | Limits the threads used by imports, `materialize`, and session index rebuilds, which use all CPU cores by default |
-| `TZ` | Time zone for RikkaHub and OpenHands timestamps that lack a UTC offset; defaults to the system zone |
+| `TZ` | Time zone for RikkaHub, AfterChat, and OpenHands timestamps that lack a UTC offset; defaults to the system zone |
 
 Each agent's own location variables are honored, such as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PASEO_HOME`, `XDG_DATA_HOME`, and `XDG_CONFIG_HOME`.
 
@@ -93,12 +96,13 @@ Each agent's own location variables are honored, such as `CLAUDE_CONFIG_DIR`, `C
 - `export --to paseo` and `resume --in paseo` take `--provider`, while `materialize --in paseo` restores every session that was a Paseo agent somewhere under each provider it was registered with; registering goes through `paseo` and a running Paseo daemon, and when the daemon is not running `materialize --in paseo` writes only the provider sessions and warns that registration and deletion are skipped.
 - DeepSeek Harness cannot open a session by id, so `unihistory resume --in dsh` starts `dsh web`, where the session is listed under its workspace or Ungrouped.
 - RikkaHub runs on Android, so unihistory reads backups exported from the app; `--backup <file>` with `export` or `materialize` adds sessions to that backup and creates it when missing, and `resume` cannot open RikkaHub. Restoring a backup in the app replaces all of its conversations, so add sessions to a backup made right before restoring.
+- AfterChat uses static Markdown files, directories, or ZIP archives: `import` and `export` accept a `.md` file, directory, or `.zip` archive via `--path <path>` (exporting never overwrites an existing `.md` file), `materialize` and `unpack` accept a directory or `.zip` archive, and `resume` cannot open AfterChat.
 - ZCode sessions are read from and written to its CLI database `~/.zcode/cli/db/db.sqlite` (or `ZCODE_SESSION_DB_PATH`), so run `zcode` once before writing a session there. ZCode resumes on the session's last model only when the source agent recorded its provider, and otherwise asks for a model.
 
 ## Credits
 
-The session format research builds on [session-migrate](https://github.com/xhluca/session-migrate) and [omnisession](https://github.com/bvolpato/omnisession).
+The session format research builds on [session-migrate](https://github.com/xhluca/session-migrate) and [omnisession](https://github.com/bvolpato/omnisession). The AfterChat format implementation builds on [AfterChat-Script](https://github.com/AfterThink/AfterChat-Script) and [AfterChat-Converter](https://github.com/AfterThink/AfterChat-Converter).
 
 ## License
 
-[MIT](LICENSE)
+Core crates and all providers except `afterchat` are licensed under [MIT](LICENSE). [crates/providers/afterchat](crates/providers/afterchat/LICENSE) is licensed under GNU AGPL-3.0. Default builds include `afterchat` (`MIT AND AGPL-3.0-only`). For a pure-MIT build without `afterchat`, run `cargo build --locked --release -p unihistory-cli --no-default-features` (or `--workspace --no-default-features --exclude unihistory-provider-afterchat`), or set `enableAfterchat = false` in Nix.

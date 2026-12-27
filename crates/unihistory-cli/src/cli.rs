@@ -25,7 +25,11 @@ enum Command {
         /// Only this agent.
         #[arg(long)]
         agent: Option<Agent>,
-        /// A session file, a RikkaHub backup, or an agent home to scan instead of the default one.
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
+        /// A session file, a RikkaHub backup, an AfterChat file or archive, or an agent home to scan instead of the default one.
         #[arg(long)]
         path: Option<PathBuf>,
     },
@@ -63,6 +67,13 @@ enum Command {
         /// RikkaHub backup to add the session to, created when it does not exist.
         #[arg(long)]
         backup: Option<PathBuf>,
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
+        /// AfterChat Markdown file, directory, or ZIP archive to write the session to, created when it does not exist.
+        #[arg(long)]
+        path: Option<PathBuf>,
         /// Project directory of the native session, the session's own by default.
         #[arg(long, value_parser = resolve::directory)]
         cwd: Option<PathBuf>,
@@ -92,6 +103,13 @@ enum Command {
         /// RikkaHub backup to add the sessions to, created when it does not exist.
         #[arg(long)]
         backup: Option<PathBuf>,
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
+        /// AfterChat directory or ZIP archive to write the sessions to, created when it does not exist.
+        #[arg(long)]
+        path: Option<PathBuf>,
     },
     /// Bundle sessions into one file that another data directory can unpack.
     Pack {
@@ -142,6 +160,13 @@ enum Command {
         /// RikkaHub backup to add the sessions to, created when it does not exist.
         #[arg(long)]
         backup: Option<PathBuf>,
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
+        /// AfterChat directory or ZIP archive to write the sessions to, created when it does not exist.
+        #[arg(long)]
+        path: Option<PathBuf>,
     },
     /// Convert a data directory written by an older unihistory to the current layout.
     Migrate,
@@ -163,6 +188,7 @@ impl Cli {
                 to,
                 provider,
                 backup,
+                path,
                 cwd,
             } => export::run(
                 &unihistory,
@@ -170,6 +196,7 @@ impl Cli {
                 to,
                 provider,
                 backup.as_deref(),
+                path.as_deref(),
                 cwd.as_deref(),
             ),
             Command::Resume {
@@ -178,9 +205,11 @@ impl Cli {
                 provider,
                 cwd,
             } => resume::run(unihistory, &id, agent, provider, cwd.as_deref()),
-            Command::Materialize { agents, backup } => {
-                materialize::run(&mut unihistory, &agents, backup.as_deref())
-            }
+            Command::Materialize {
+                agents,
+                backup,
+                path,
+            } => materialize::run(&mut unihistory, &agents, backup.as_deref(), path.as_deref()),
             Command::Pack {
                 ids,
                 cwd,
@@ -212,6 +241,7 @@ impl Cli {
                 sessions_only,
                 agents,
                 backup,
+                path,
             } => {
                 let destination = unihistory_bundle::Destination {
                     into: into.as_deref(),
@@ -225,6 +255,7 @@ impl Cli {
                     &destination,
                     &agents,
                     backup.as_deref(),
+                    path.as_deref(),
                 )
             }
             Command::Migrate => unreachable!("migrate runs without opening"),

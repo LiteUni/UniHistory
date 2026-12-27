@@ -34,10 +34,15 @@ pub(crate) fn session_id(unihistory: &UniHistory, query: &str) -> Result<String>
     }
     let linked = unihistory.index.linked_session_by_prefix(agent, prefix)?;
     match agent {
-        // Without a backup to read unihistory finds no RikkaHub session, so only imported ones resolve.
+        // Without a backup or export path to read unihistory finds no RikkaHub or AfterChat session, so only imported ones resolve.
         Agent::Rikkahub => linked.with_context(|| {
             format!(
                 "no imported rikkahub session matches `{prefix}`; import the backup holding it with `unihistory import --agent rikkahub --path <backup>`"
+            )
+        }),
+        Agent::Afterchat => linked.with_context(|| {
+            format!(
+                "no imported afterchat session matches `{prefix}`; import the archive or file holding it with `unihistory import --agent afterchat --path <path>`"
             )
         }),
         Agent::Paseo => paseo_session(unihistory, prefix, linked),

@@ -1,11 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+    "crates/unihistory-adapter-support",
+    "crates/unihistory-adapters",
+    "crates/unihistory-bundle",
+    "crates/unihistory-cli",
+    "crates/unihistory-core",
+    "crates/providers/*",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
 description = "Keep coding agent conversations in one append-only history and continue them in any agent."
 repository = "https://github.com/LiteUni/UniHistory"
 publish = false
@@ -23,9 +29,31 @@ strip = "symbols"
 anyhow = "1"
 base16ct = { version = "1", default-features = false, features = ["alloc"] }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-unihistory-adapters = { path = "crates/unihistory-adapters" }
+unihistory-adapter-support = { path = "crates/unihistory-adapter-support" }
+unihistory-adapters = { path = "crates/unihistory-adapters", default-features = false }
 unihistory-bundle = { path = "crates/unihistory-bundle" }
 unihistory-core = { path = "crates/unihistory-core" }
+unihistory-provider-afterchat = { path = "crates/providers/afterchat" }
+unihistory-provider-antigravity = { path = "crates/providers/antigravity" }
+unihistory-provider-claude = { path = "crates/providers/claude" }
+unihistory-provider-codex = { path = "crates/providers/codex" }
+unihistory-provider-copilot = { path = "crates/providers/copilot" }
+unihistory-provider-cursor = { path = "crates/providers/cursor" }
+unihistory-provider-devin = { path = "crates/providers/devin" }
+unihistory-provider-dsh = { path = "crates/providers/dsh" }
+unihistory-provider-grok = { path = "crates/providers/grok" }
+unihistory-provider-hermes = { path = "crates/providers/hermes" }
+unihistory-provider-kimi = { path = "crates/providers/kimi" }
+unihistory-provider-mastracode = { path = "crates/providers/mastracode" }
+unihistory-provider-muse = { path = "crates/providers/muse" }
+unihistory-provider-opencode = { path = "crates/providers/opencode" }
+unihistory-provider-openhands = { path = "crates/providers/openhands" }
+unihistory-provider-paseo = { path = "crates/providers/paseo" }
+unihistory-provider-pi = { path = "crates/providers/pi" }
+unihistory-provider-qwen = { path = "crates/providers/qwen" }
+unihistory-provider-rikkahub = { path = "crates/providers/rikkahub" }
+unihistory-provider-vibe = { path = "crates/providers/vibe" }
+unihistory-provider-zcode = { path = "crates/providers/zcode" }
 clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 directories = "6"
 hostname = "0.4"

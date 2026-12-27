@@ -806,19 +806,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "unihistory-adapters"
+name = "unihistory-adapter-support"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "base16ct",
  "base64",
  "jiff",
- "md-5",
  "rusqlite",
  "serde_json",
  "sha2",
  "tempfile",
  "unihistory-core",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "unihistory-adapters"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base16ct",
+ "base64",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "unihistory-provider-afterchat",
+ "unihistory-provider-antigravity",
+ "unihistory-provider-claude",
+ "unihistory-provider-codex",
+ "unihistory-provider-copilot",
+ "unihistory-provider-cursor",
+ "unihistory-provider-devin",
+ "unihistory-provider-dsh",
+ "unihistory-provider-grok",
+ "unihistory-provider-hermes",
+ "unihistory-provider-kimi",
+ "unihistory-provider-mastracode",
+ "unihistory-provider-muse",
+ "unihistory-provider-opencode",
+ "unihistory-provider-openhands",
+ "unihistory-provider-paseo",
+ "unihistory-provider-pi",
+ "unihistory-provider-qwen",
+ "unihistory-provider-rikkahub",
+ "unihistory-provider-vibe",
+ "unihistory-provider-zcode",
  "uuid",
  "zip",
  "zstd",
@@ -874,6 +911,257 @@ dependencies = [
  "thiserror",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "unihistory-provider-afterchat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "unihistory-provider-antigravity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-claude"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-codex"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde_json",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-copilot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-cursor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base16ct",
+ "md-5",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-devin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-dsh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "zstd",
+]
+
+[[package]]
+name = "unihistory-provider-grok"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-hermes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-kimi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-mastracode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-muse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-opencode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-openhands"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "serde_json",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-paseo"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-pi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-qwen"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
+]
+
+[[package]]
+name = "unihistory-provider-rikkahub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "unihistory-provider-vibe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base16ct",
+ "serde_json",
+ "sha2",
+ "unihistory-adapter-support",
+ "unihistory-core",
+ "uuid",
+]
+
+[[package]]
+name = "unihistory-provider-zcode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde_json",
+ "unihistory-adapter-support",
+ "unihistory-core",
 ]
 
 [[package]]

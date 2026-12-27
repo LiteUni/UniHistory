@@ -20,15 +20,36 @@ pub(crate) fn run(
     unihistory: &mut UniHistory,
     agents: &[Agent],
     backup: Option<&Path>,
+    path: Option<&Path>,
 ) -> Result<()> {
-    let targets = validate_targets(agents, backup)?;
+    let targets = validate_targets(agents, backup, path)?;
     materialize_targets(unihistory, targets, None)
 }
 
 /// Validates and initializes target adapters before any write or bundle unpack happens.
-pub(crate) fn validate_targets(agents: &[Agent], backup: Option<&Path>) -> Result<Vec<Target>> {
+pub(crate) fn validate_targets(
+    agents: &[Agent],
+    backup: Option<&Path>,
+    path: Option<&Path>,
+) -> Result<Vec<Target>> {
     if backup.is_some() && !agents.contains(&Agent::Rikkahub) {
         bail!("--backup is only valid with rikkahub");
+    }
+    if path.is_some() && !agents.contains(&Agent::Afterchat) {
+        bail!("--path is only valid with afterchat");
+    }
+    if agents.contains(&Agent::Afterchat) && unihistory_adapters::is_enabled(Agent::Afterchat) {
+        let Some(path) = path else {
+            bail!("--path is required with afterchat");
+        };
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            bail!(
+                "materializing into afterchat requires a .zip archive or a directory, not a single .md file"
+            );
+        }
     }
     // Every target is set up before any is written, so a missing option fails the whole command.
     let mut targets = Vec::new();
@@ -41,6 +62,7 @@ pub(crate) fn validate_targets(agents: &[Agent], backup: Option<&Path>) -> Resul
             _ => Target::Adapter(export::adapter(
                 agent,
                 backup.filter(|_| agent == Agent::Rikkahub),
+                path.filter(|_| agent == Agent::Afterchat),
             )?),
         });
     }
@@ -69,8 +91,8 @@ fn materialize_agent(
     let agent = adapter.agent();
     let natives = match adapter.discover(None) {
         Ok(natives) => natives,
-        // The backup was named on the command line, so one that cannot be read fails the command.
-        Err(error) if agent == Agent::Rikkahub => return Err(error),
+        // The backup or export path was named on the command line, so one that cannot be read fails the command.
+        Err(error) if matches!(agent, Agent::Rikkahub | Agent::Afterchat) => return Err(error),
         Err(error) => {
             eprintln!("unihistory: {agent}: {error:#}");
             return Ok(());

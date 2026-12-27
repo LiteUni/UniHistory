@@ -68,11 +68,13 @@ pub enum Agent {
     Rikkahub,
     /// [ZCode](https://github.com/zai-org/ZCode), which keeps sessions in its SQLite database `~/.zcode/cli/db/db.sqlite`.
     Zcode,
+    /// [AfterChat](https://github.com/AfterThink/AfterChat-Script), a userscript whose Markdown and ZIP exports unihistory reads conversations from and writes them to.
+    Afterchat,
 }
 
 impl Agent {
     /// Every supported agent, in the order imports visit them.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Pi,
         Self::Omp,
         Self::Claude,
@@ -98,6 +100,7 @@ impl Agent {
         Self::Paseo,
         Self::Rikkahub,
         Self::Zcode,
+        Self::Afterchat,
     ];
 
     /// The name used on the command line, in `agent:native_id` references, and in stored events.
@@ -129,6 +132,7 @@ impl Agent {
             Self::Paseo => "paseo",
             Self::Rikkahub => "rikkahub",
             Self::Zcode => "zcode",
+            Self::Afterchat => "afterchat",
         }
     }
 }

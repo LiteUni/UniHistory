@@ -14,6 +14,8 @@ mod tests {
 
     use rusqlite::Connection;
     use serde_json::{Value, json};
+    #[cfg(feature = "afterchat")]
+    use unihistory_adapters::AfterchatAdapter;
     use unihistory_adapters::{
         AntigravityAdapter, ClaudeAdapter, CodexAdapter, CopilotAdapter, CursorAdapter,
         DevinAdapter, DshAdapter, GrokAdapter, HermesAdapter, KimiAdapter, MastracodeAdapter,
@@ -82,6 +84,13 @@ mod tests {
                 fs::create_dir_all(root).unwrap();
                 Box::new(RikkahubAdapter::new(Some(root.join("backup.zip"))))
             }
+            #[cfg(feature = "afterchat")]
+            Agent::Afterchat => {
+                fs::create_dir_all(root).unwrap();
+                Box::new(AfterchatAdapter::new(Some(root.join("export.zip"))))
+            }
+            #[cfg(not(feature = "afterchat"))]
+            Agent::Afterchat => return None,
             // Tests cannot assume their CLIs are installed; src/opencode/tests.rs round-trips their formats.
             Agent::Opencode | Agent::Kilo => return None,
             // UniHistory only reads these agents.

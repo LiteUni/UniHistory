@@ -1,21 +1,45 @@
 use std::path::Path;
 
 use anyhow::{Result, bail};
+#[cfg(feature = "afterchat")]
+use unihistory_adapters::AfterchatAdapter;
 use unihistory_adapters::{Paseo, PaseoAgent, RikkahubAdapter};
 use unihistory_core::{Adapter, Agent, Direction, Exported, SessionMeta, UniHistory};
 
 use super::import;
 use crate::resolve;
 
-// RikkaHub keeps its conversations on the phone, so unihistory writes them into a backup exported from the app.
-pub(crate) fn adapter(agent: Agent, backup: Option<&Path>) -> Result<Box<dyn Adapter>> {
-    match (agent, backup) {
-        (Agent::Rikkahub, Some(backup)) => {
+// RikkaHub keeps its conversations on the phone and AfterChat stores them in exported files or archives, so unihistory takes the target path on the command line.
+pub(crate) fn adapter(
+    agent: Agent,
+    backup: Option<&Path>,
+    path: Option<&Path>,
+) -> Result<Box<dyn Adapter>> {
+    if backup.is_some() && agent != Agent::Rikkahub {
+        bail!("--backup is only valid with rikkahub");
+    }
+    if path.is_some() && agent != Agent::Afterchat {
+        bail!("--path is only valid with afterchat");
+    }
+    match agent {
+        Agent::Rikkahub => {
+            let Some(backup) = backup else {
+                bail!("--backup is required with rikkahub");
+            };
             Ok(Box::new(RikkahubAdapter::new(Some(backup.to_path_buf()))))
         }
-        (Agent::Rikkahub, None) => bail!("--backup is required with rikkahub"),
-        (_, Some(_)) => bail!("--backup is only valid with rikkahub"),
-        (_, None) => unihistory_adapters::adapter(agent),
+        #[cfg(feature = "afterchat")]
+        Agent::Afterchat => {
+            let Some(path) = path else {
+                bail!("--path is required with afterchat");
+            };
+            Ok(Box::new(AfterchatAdapter::new(Some(path.to_path_buf()))))
+        }
+        #[cfg(not(feature = "afterchat"))]
+        Agent::Afterchat => bail!(
+            "afterchat support is disabled in this build; rebuild with the `afterchat` Cargo feature"
+        ),
+        _ => unihistory_adapters::adapter(agent),
     }
 }
 
@@ -36,9 +60,13 @@ pub(crate) fn destination(
     agent: Agent,
     provider: Option<Agent>,
     backup: Option<&Path>,
+    path: Option<&Path>,
 ) -> Result<(Option<Agent>, Box<dyn Adapter>)> {
+    if path.is_some() && agent != Agent::Afterchat {
+        bail!("--path is only valid with afterchat");
+    }
     let provider = paseo_provider(agent, provider)?;
-    let adapter = adapter(provider.unwrap_or(agent), backup)?;
+    let adapter = adapter(provider.unwrap_or(agent), backup, path)?;
 
     Ok((provider, adapter))
 }
@@ -88,9 +116,10 @@ pub(crate) fn run(
     agent: Agent,
     provider: Option<Agent>,
     backup: Option<&Path>,
+    path: Option<&Path>,
     cwd: Option<&Path>,
 ) -> Result<()> {
-    let (provider, adapter) = destination(agent, provider, backup)?;
+    let (provider, adapter) = destination(agent, provider, backup, path)?;
     let session = resolve::session_id(unihistory, query)?;
     let exported = unihistory.export(&session, adapter.as_ref(), cwd)?;
     let Some(provider) = provider else {

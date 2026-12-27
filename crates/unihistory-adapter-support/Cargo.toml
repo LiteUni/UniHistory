@@ -1,0 +1,24 @@
+[package]
+name = "unihistory-adapter-support"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base16ct.workspace = true
+base64.workspace = true
+jiff.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+unihistory-core.workspace = true
+uuid.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

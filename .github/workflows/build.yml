@@ -66,14 +66,15 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
           mkdir -p dist package
           cp README.md LICENSE package/
+          cp crates/providers/afterchat/LICENSE package/LICENSE-AGPL-3.0
           cd package
           archive="../dist/unihistory-${version}-${{ matrix.target }}"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             cp "../target/${{ matrix.target }}/release/unihistory.exe" .
-            7z a "${archive}.zip" unihistory.exe README.md LICENSE
+            7z a "${archive}.zip" unihistory.exe README.md LICENSE LICENSE-AGPL-3.0
           else
             cp "../target/${{ matrix.target }}/release/unihistory" .
-            tar -czf "${archive}.tar.gz" unihistory README.md LICENSE
+            tar -czf "${archive}.tar.gz" unihistory README.md LICENSE LICENSE-AGPL-3.0
           fi
 
       # Uploaded as is, so the download is the archive itself instead of a zip around it

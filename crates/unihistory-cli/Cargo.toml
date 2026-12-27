@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 description.workspace = true
 repository.workspace = true
-license.workspace = true
+license = "MIT"
 publish.workspace = true
+
+[features]
+default = ["afterchat"]
+afterchat = ["unihistory-adapters/afterchat"]
 
 [[bin]]
 name = "unihistory"

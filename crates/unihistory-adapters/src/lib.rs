@@ -4,49 +4,33 @@
 
 #![forbid(unsafe_code)]
 
-mod antigravity;
-mod claude;
-mod codex;
-mod copilot;
-mod cursor;
-mod devin;
-mod dsh;
-mod grok;
-mod hermes;
-mod kimi;
-mod mastracode;
 mod migrate;
-mod muse;
-mod opencode;
-mod openhands;
-mod paseo;
-mod pi;
-mod qwen;
 mod registry;
-mod rikkahub;
-mod support;
-mod vibe;
-mod zcode;
 
-pub use self::antigravity::{AntigravityAdapter, AntigravityDesktopAdapter, AntigravityIdeAdapter};
-pub use self::claude::ClaudeAdapter;
-pub use self::codex::CodexAdapter;
-pub use self::copilot::CopilotAdapter;
-pub use self::cursor::{CursorAdapter, CursorIdeAdapter};
-pub use self::devin::DevinAdapter;
-pub use self::dsh::DshAdapter;
-pub use self::grok::GrokAdapter;
-pub use self::hermes::HermesAdapter;
-pub use self::kimi::KimiAdapter;
-pub use self::mastracode::MastracodeAdapter;
+#[cfg(feature = "afterchat")]
+pub use unihistory_provider_afterchat::AfterchatAdapter;
+pub use unihistory_provider_antigravity::{
+    AntigravityAdapter, AntigravityDesktopAdapter, AntigravityIdeAdapter,
+};
+pub use unihistory_provider_claude::ClaudeAdapter;
+pub use unihistory_provider_codex::CodexAdapter;
+pub use unihistory_provider_copilot::CopilotAdapter;
+pub use unihistory_provider_cursor::{CursorAdapter, CursorIdeAdapter};
+pub use unihistory_provider_devin::DevinAdapter;
+pub use unihistory_provider_dsh::DshAdapter;
+pub use unihistory_provider_grok::GrokAdapter;
+pub use unihistory_provider_hermes::HermesAdapter;
+pub use unihistory_provider_kimi::KimiAdapter;
+pub use unihistory_provider_mastracode::MastracodeAdapter;
+pub use unihistory_provider_muse::MuseAdapter;
+pub use unihistory_provider_opencode::OpencodeAdapter;
+pub use unihistory_provider_openhands::OpenhandsAdapter;
+pub use unihistory_provider_paseo::{Paseo, PaseoAgent, PaseoAgents};
+pub use unihistory_provider_pi::PiAdapter;
+pub use unihistory_provider_qwen::QwenAdapter;
+pub use unihistory_provider_rikkahub::RikkahubAdapter;
+pub use unihistory_provider_vibe::VibeAdapter;
+pub use unihistory_provider_zcode::ZcodeAdapter;
+
 pub use self::migrate::migrate_exports;
-pub use self::muse::MuseAdapter;
-pub use self::opencode::OpencodeAdapter;
-pub use self::openhands::OpenhandsAdapter;
-pub use self::paseo::{Paseo, PaseoAgent, PaseoAgents};
-pub use self::pi::PiAdapter;
-pub use self::qwen::QwenAdapter;
-pub use self::registry::{adapter, memory_dir, source};
-pub use self::rikkahub::RikkahubAdapter;
-pub use self::vibe::VibeAdapter;
-pub use self::zcode::ZcodeAdapter;
+pub use self::registry::{adapter, is_enabled, memory_dir, source};

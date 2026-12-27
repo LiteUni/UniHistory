@@ -68,7 +68,15 @@ fn import_agents(
     if let Some(path) = path {
         fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
     }
-    let agents = agent.map_or_else(|| Agent::ALL.to_vec(), |agent| vec![agent]);
+    let agents = agent.map_or_else(
+        || {
+            Agent::ALL
+                .into_iter()
+                .filter(|&agent| unihistory_adapters::is_enabled(agent))
+                .collect()
+        },
+        |agent| vec![agent],
+    );
     let mut tally = Tally {
         quiet,
         ..Tally::default()

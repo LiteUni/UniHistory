@@ -13,8 +13,9 @@ pub(crate) fn run(
     destination: &Destination<'_>,
     agents: &[Agent],
     backup: Option<&Path>,
+    path: Option<&Path>,
 ) -> Result<()> {
-    let targets = materialize::validate_targets(agents, backup)?;
+    let targets = materialize::validate_targets(agents, backup, path)?;
     let unpacked = unihistory_bundle::unpack(unihistory, file, destination)?;
     if let (Some(workspace), Some(packed_at)) = (&unpacked.workspace, &unpacked.packed_at) {
         println!("restored {}  from {packed_at}", workspace.display());
