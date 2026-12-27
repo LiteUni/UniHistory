@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Keep coding agent conversations in one append-only history and continue them in any agent."
-repository = "https://github.com/MZWNET/baton"
+repository = "https://github.com/LiteUni/UniHistory"
 publish = false
 
 [profile.dev]
@@ -23,9 +23,9 @@ strip = "symbols"
 anyhow = "1"
 base16ct = { version = "1", default-features = false, features = ["alloc"] }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-baton-adapters = { path = "crates/baton-adapters" }
-baton-bundle = { path = "crates/baton-bundle" }
-baton-core = { path = "crates/baton-core" }
+unihistory-adapters = { path = "crates/unihistory-adapters" }
+unihistory-bundle = { path = "crates/unihistory-bundle" }
+unihistory-core = { path = "crates/unihistory-core" }
 clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 directories = "6"
 hostname = "0.4"

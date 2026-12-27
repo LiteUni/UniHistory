@@ -57,7 +57,7 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cargo build --release --locked -p baton-cli --target ${{ matrix.target }}
+        run: cargo build --release --locked -p unihistory-cli --target ${{ matrix.target }}
 
       # A tag names a release, and any other build is a preview named after its commit
       - name: Package
@@ -67,13 +67,13 @@ jobs:
           mkdir -p dist package
           cp README.md LICENSE package/
           cd package
-          archive="../dist/baton-${version}-${{ matrix.target }}"
+          archive="../dist/unihistory-${version}-${{ matrix.target }}"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cp "../target/${{ matrix.target }}/release/baton.exe" .
-            7z a "${archive}.zip" baton.exe README.md LICENSE
+            cp "../target/${{ matrix.target }}/release/unihistory.exe" .
+            7z a "${archive}.zip" unihistory.exe README.md LICENSE
           else
-            cp "../target/${{ matrix.target }}/release/baton" .
-            tar -czf "${archive}.tar.gz" baton README.md LICENSE
+            cp "../target/${{ matrix.target }}/release/unihistory" .
+            tar -czf "${archive}.tar.gz" unihistory README.md LICENSE
           fi
 
       # Uploaded as is, so the download is the archive itself instead of a zip around it

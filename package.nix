@@ -26,8 +26,8 @@
       );
   };
 in
-  cargoNix.workspaceMembers.baton-cli.build.overrideAttrs (old: {
-    name = "baton-${version}";
+  cargoNix.workspaceMembers.unihistory-cli.build.overrideAttrs (old: {
+    name = "unihistory-${version}";
 
     # buildRustCrate's split "lib" output and the binary reference each other, a cycle Nix rejects
     outputs = ["out"];
@@ -42,8 +42,8 @@ in
     doInstallCheck = true;
     installCheckPhase = ''
       runHook preInstallCheck
-      $out/bin/baton --version | grep -F "${version}"
-      $out/bin/baton --help >/dev/null
+      $out/bin/unihistory --version | grep -F "${version}"
+      $out/bin/unihistory --help >/dev/null
       runHook postInstallCheck
     '';
 
@@ -51,9 +51,9 @@ in
       old.meta
       // {
         description = "Keep coding agent conversations in one append-only history and continue them in any agent.";
-        homepage = "https://github.com/MZWNET/baton";
+        homepage = "https://github.com/LiteUni/UniHistory";
         license = lib.licenses.mit;
-        mainProgram = "baton";
+        mainProgram = "unihistory";
         platforms = [
           "x86_64-linux"
           "aarch64-linux"

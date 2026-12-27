@@ -1,4 +1,4 @@
-# baton
+# UniHistory
 
 Keep the conversations of your coding agents in one append-only history, back it up or sync it anywhere, and continue any of them in another agent. Runs on Linux, macOS, and Windows.
 
@@ -34,49 +34,49 @@ Keep the conversations of your coding agents in one append-only history, back it
 
 ## Install
 
-- Tagged versions are on [Releases](https://github.com/MZWNET/baton/releases).
-- Preview builds are in the artifacts of the newest [Build](https://github.com/MZWNET/baton/actions/workflows/build.yml?query=branch%3Amaster) workflow run.
-- Nix: `nix profile add github:MZWNET/baton`, or use the flake's `overlays.default` (`pkgs.baton`).
-- From source: `cargo install --path crates/baton-cli`.
+- Tagged versions are on [Releases](https://github.com/LiteUni/UniHistory/releases).
+- Preview builds are in the artifacts of the newest [Build](https://github.com/LiteUni/UniHistory/actions/workflows/build.yml?query=branch%3Amaster) workflow run.
+- Nix: `nix profile add github:LiteUni/UniHistory`, or use the flake's `overlays.default` (`pkgs.unihistory`).
+- From source: `cargo install --path crates/unihistory-cli`.
 
 ## Usage
 
 ```sh
-baton import [--agent omp] [--path <path>]      # read new and changed sessions
-baton import --agent rikkahub --path <file>     # read the conversations of a RikkaHub backup
-baton list [--cwd [<dir>]] [--agent omp]
-baton show <id>
-baton export <id> --to claude [--cwd <dir>]     # write a new Claude Code session and print its id
-baton export <id> --to paseo --provider claude  # write it for Claude Code, then register it in Paseo
-baton export <id> --to rikkahub --backup <file> # add the session to a RikkaHub backup
-baton resume <id> --in codex [--cwd <dir>]      # export, then open it in Codex
-baton materialize --in omp --in claude          # write every session into each agent, in the matching local project
-baton pack [<id>...] [--cwd [<dir>]] [--import] -o <file> [--sessions-only | --self-contained] [--since <file>]
-baton unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [--sessions-only] [--in <agent>] [--backup <file>]
-baton migrate                                   # upgrade a data directory written by an older baton to the current format
+unihistory import [--agent omp] [--path <path>]      # read new and changed sessions
+unihistory import --agent rikkahub --path <file>     # read the conversations of a RikkaHub backup
+unihistory list [--cwd [<dir>]] [--agent omp]
+unihistory show <id>
+unihistory export <id> --to claude [--cwd <dir>]     # write a new Claude Code session and print its id
+unihistory export <id> --to paseo --provider claude  # write it for Claude Code, then register it in Paseo
+unihistory export <id> --to rikkahub --backup <file> # add the session to a RikkaHub backup
+unihistory resume <id> --in codex [--cwd <dir>]      # export, then open it in Codex
+unihistory materialize --in omp --in claude          # write every session into each agent, in the matching local project
+unihistory pack [<id>...] [--cwd [<dir>]] [--import] -o <file> [--sessions-only | --self-contained] [--since <file>]
+unihistory unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [--sessions-only] [--in <agent>] [--backup <file>]
+unihistory migrate                                   # upgrade a data directory written by an older unihistory to the current format
 ```
 
-`<id>` is a baton session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first.
+`<id>` is a unihistory session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first.
 
 ### Syncing and continuing
 
 - Imports are incremental and idempotent. When `--path` belongs to one agent, pass `--agent` so only that agent reads it.
-- A session exported to another agent and continued there flows back into the same baton session on the next import, as a fork if the baton session moved on meanwhile.
-- `baton materialize --in <agent>` (repeatable) imports that agent, then writes every session it lacks on this machine so its resume list shows them; rerunning writes nothing new, except that if a newer baton writes that agent's sessions differently, it replaces any copy an older baton wrote there that was not continued in the agent.
-- The data directory only ever gains files and session ids derive from the native session, so machines sync by copying files between data directories (for example through a git repository); a session continued on two machines keeps both branches, the newest is active and `baton show` lists the others.
-- `export`, `resume`, and `materialize` place a session in the checkout under `BATON_PROJECTS` with the same git identity (the git remote, `origin` preferred, or the root commit when either side has no remote, where the directory inside the repository already exists), falling back to `BATON_PATH_MAP` and then the recorded directory; `list --cwd` also matches sessions recorded under another machine's path of the same repository.
-- `baton pack` bundles sessions (every session in the current directory tree when neither `<id>` nor `--cwd` is given) into a zstd-compressed tar archive, printing only the packed session ids on stdout. Pass `--import` to import every agent first. Unless `--sessions-only` is given, the archive also carries the workspace state (`HEAD`, index, non-ignored files, submodule commits, Git LFS objects, and local agent memory) while leaving the sender's repository untouched; `--self-contained` includes full history instead of relying on the upstream remote, and `--since <file>` carries only what an earlier complete bundle lacks.
-- `baton unpack` verifies the bundle and its workspace snapshot before merging sessions or writing to `--into <dir>` (or adding a new worktree under `--worktree-of <dir>`). Restoring a bundle with Git LFS objects requires `git-lfs`. Pass `--in <agent>` (repeatable) to materialize the unpacked sessions into those agents at the restored path, and `--backup <file>` when `--in rikkahub` is selected.
+- A session exported to another agent and continued there flows back into the same unihistory session on the next import, as a fork if the unihistory session moved on meanwhile.
+- `unihistory materialize --in <agent>` (repeatable) imports that agent, then writes every session it lacks on this machine so its resume list shows them; rerunning writes nothing new, except that if a newer unihistory writes that agent's sessions differently, it replaces any copy an older unihistory wrote there that was not continued in the agent.
+- The data directory only ever gains files and session ids derive from the native session, so machines sync by copying files between data directories (for example through a git repository); a session continued on two machines keeps both branches, the newest is active and `unihistory show` lists the others.
+- `export`, `resume`, and `materialize` place a session in the checkout under `UNIHISTORY_PROJECTS` with the same git identity (the git remote, `origin` preferred, or the root commit when either side has no remote, where the directory inside the repository already exists), falling back to `UNIHISTORY_PATH_MAP` and then the recorded directory; `list --cwd` also matches sessions recorded under another machine's path of the same repository.
+- `unihistory pack` bundles sessions (every session in the current directory tree when neither `<id>` nor `--cwd` is given) into a zstd-compressed tar archive, printing only the packed session ids on stdout. Pass `--import` to import every agent first. Unless `--sessions-only` is given, the archive also carries the workspace state (`HEAD`, index, non-ignored files, submodule commits, Git LFS objects, and local agent memory) while leaving the sender's repository untouched; `--self-contained` includes full history instead of relying on the upstream remote, and `--since <file>` carries only what an earlier complete bundle lacks.
+- `unihistory unpack` verifies the bundle and its workspace snapshot before merging sessions or writing to `--into <dir>` (or adding a new worktree under `--worktree-of <dir>`). Restoring a bundle with Git LFS objects requires `git-lfs`. Pass `--in <agent>` (repeatable) to materialize the unpacked sessions into those agents at the restored path, and `--backup <file>` when `--in rikkahub` is selected.
 
 ## Configuration
 
 | Variable | Purpose |
 | --- | --- |
-| `BATON_HOME` | Data directory; defaults to `~/.local/share/baton` (Linux), `~/Library/Application Support/baton` (macOS), `%APPDATA%\baton\data` (Windows) |
-| `BATON_HOST` | Identifies this machine in the synced data; defaults to the host name |
-| `BATON_CACHE_DIR` | Import cursors and the session index (rebuilt when missing); defaults to the platform cache directory |
-| `BATON_PROJECTS` | `PATH`-separated directories searched up to three levels deep for matching git checkouts |
-| `BATON_PATH_MAP` | `PATH`-separated `from=to` path prefix pairs used when no checkout matches (for example `/root/repos=/Users/me/repos`) |
+| `UNIHISTORY_HOME` | Data directory; defaults to `~/.local/share/unihistory` (Linux), `~/Library/Application Support/unihistory` (macOS), `%APPDATA%\unihistory\data` (Windows) |
+| `UNIHISTORY_HOST` | Identifies this machine in the synced data; defaults to the host name |
+| `UNIHISTORY_CACHE_DIR` | Import cursors and the session index (rebuilt when missing); defaults to the platform cache directory |
+| `UNIHISTORY_PROJECTS` | `PATH`-separated directories searched up to three levels deep for matching git checkouts |
+| `UNIHISTORY_PATH_MAP` | `PATH`-separated `from=to` path prefix pairs used when no checkout matches (for example `/root/repos=/Users/me/repos`) |
 | `RAYON_NUM_THREADS` | Limits the threads used by imports, `materialize`, and session index rebuilds, which use all CPU cores by default |
 | `TZ` | Time zone for RikkaHub and OpenHands timestamps that lack a UTC offset; defaults to the system zone |
 
@@ -85,14 +85,14 @@ Each agent's own location variables are honored, such as `CLAUDE_CONFIG_DIR`, `C
 ## Worth knowing
 
 - Agent sessions are only read during import; exports create new sessions and never overwrite existing ones.
-- Before running `baton materialize --in codex`, close older Codex versions that do not use the shared `session_index.jsonl.lock` for title updates.
+- Before running `unihistory materialize --in codex`, close older Codex versions that do not use the shared `session_index.jsonl.lock` for title updates.
 - Thinking is stored but never written back, tool calls are written as history and never run again, and auth, hooks, and MCP settings are untouched.
 - Sessions exported to Claude Code, OpenCode, Kilo Code, DeepSeek Harness, pi, Oh My Pi, Grok Build, Devin, and ZCode keep the model each message was written with, as far as the source agent recorded it; Hermes and Muse Code get the session's last model, and Codex sessions carry no model and resume on Codex's own configured model. A provider or model the source agent did not record is left out or written as `<synthetic>`. Agents that resume on a session's model resume on its last one, and when the local install lacks that model the agent handles it as it handles a model it no longer offers: interactive Oh My Pi falls back to its default model, and it refuses to open the session with `-p` or in RPC or ACP mode.
 - OpenCode and Kilo Code sessions go through the `opencode` and `kilo` commands on `PATH`, and the project directory must exist to receive a session.
-- Paseo keeps no conversations of its own: baton imports a Paseo agent through its provider's session (Claude Code, Codex, OpenCode, Pi, Oh My Pi), so the chat stays one baton session.
+- Paseo keeps no conversations of its own: unihistory imports a Paseo agent through its provider's session (Claude Code, Codex, OpenCode, Pi, Oh My Pi), so the chat stays one unihistory session.
 - `export --to paseo` and `resume --in paseo` take `--provider`, while `materialize --in paseo` restores every session that was a Paseo agent somewhere under each provider it was registered with; registering goes through `paseo` and a running Paseo daemon, and when the daemon is not running `materialize --in paseo` writes only the provider sessions and warns that registration and deletion are skipped.
-- DeepSeek Harness cannot open a session by id, so `baton resume --in dsh` starts `dsh web`, where the session is listed under its workspace or Ungrouped.
-- RikkaHub runs on Android, so baton reads backups exported from the app; `--backup <file>` with `export` or `materialize` adds sessions to that backup and creates it when missing, and `resume` cannot open RikkaHub. Restoring a backup in the app replaces all of its conversations, so add sessions to a backup made right before restoring.
+- DeepSeek Harness cannot open a session by id, so `unihistory resume --in dsh` starts `dsh web`, where the session is listed under its workspace or Ungrouped.
+- RikkaHub runs on Android, so unihistory reads backups exported from the app; `--backup <file>` with `export` or `materialize` adds sessions to that backup and creates it when missing, and `resume` cannot open RikkaHub. Restoring a backup in the app replaces all of its conversations, so add sessions to a backup made right before restoring.
 - ZCode sessions are read from and written to its CLI database `~/.zcode/cli/db/db.sqlite` (or `ZCODE_SESSION_DB_PATH`), so run `zcode` once before writing a session there. ZCode resumes on the session's last model only when the source agent recorded its provider, and otherwise asks for a model.
 
 ## Credits

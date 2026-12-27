@@ -21,7 +21,7 @@
     });
 
     overlays.default = final: _prev: {
-      baton = final.callPackage ./package.nix {};
+      unihistory = final.callPackage ./package.nix {};
     };
   };
 }

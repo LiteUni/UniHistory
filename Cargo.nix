@@ -43,40 +43,40 @@ rec {
   # You can override the features with
   # workspaceMembers."${crateName}".build.override { features = [ "default" "feature1" ... ]; }.
   workspaceMembers = {
-    "baton-adapters" = rec {
-      packageId = "baton-adapters";
+    "unihistory-adapters" = rec {
+      packageId = "unihistory-adapters";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "baton-adapters";
+        packageId = "unihistory-adapters";
       };
 
       # Debug support which might change between releases.
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "baton-bundle" = rec {
-      packageId = "baton-bundle";
+    "unihistory-bundle" = rec {
+      packageId = "unihistory-bundle";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "baton-bundle";
+        packageId = "unihistory-bundle";
       };
 
       # Debug support which might change between releases.
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "baton-cli" = rec {
-      packageId = "baton-cli";
+    "unihistory-cli" = rec {
+      packageId = "unihistory-cli";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "baton-cli";
+        packageId = "unihistory-cli";
       };
 
       # Debug support which might change between releases.
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "baton-core" = rec {
-      packageId = "baton-core";
+    "unihistory-core" = rec {
+      packageId = "unihistory-core";
       build = internal.buildRustCrateWithFeatures {
-        packageId = "baton-core";
+        packageId = "unihistory-core";
       };
 
       # Debug support which might change between releases.
@@ -159,289 +159,6 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" ];
-      };
-      "baton-adapters" = rec {
-        crateName = "baton-adapters";
-        version = "0.1.0";
-        edition = "2024";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/baton-adapters; };
-        libName = "baton_adapters";
-        dependencies = [
-          {
-            name = "anyhow";
-            packageId = "anyhow";
-          }
-          {
-            name = "base16ct";
-            packageId = "base16ct";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "base64";
-            packageId = "base64";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "baton-core";
-            packageId = "baton-core";
-          }
-          {
-            name = "jiff";
-            packageId = "jiff";
-          }
-          {
-            name = "md-5";
-            packageId = "md-5";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "rusqlite";
-            packageId = "rusqlite";
-            usesDefaultFeatures = false;
-            features = [ "bundled" "cache" ];
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-            usesDefaultFeatures = false;
-            features = [ "std" ];
-          }
-          {
-            name = "sha2";
-            packageId = "sha2";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "tempfile";
-            packageId = "tempfile";
-          }
-          {
-            name = "uuid";
-            packageId = "uuid";
-            usesDefaultFeatures = false;
-            features = [ "std" "v4" "v5" "v7" ];
-          }
-          {
-            name = "zip";
-            packageId = "zip";
-            usesDefaultFeatures = false;
-            features = [ "deflate-flate2-zlib-rs" ];
-          }
-          {
-            name = "zstd";
-            packageId = "zstd";
-            usesDefaultFeatures = false;
-          }
-        ];
-
-      };
-      "baton-bundle" = rec {
-        crateName = "baton-bundle";
-        version = "0.1.0";
-        edition = "2024";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/baton-bundle; };
-        libName = "baton_bundle";
-        dependencies = [
-          {
-            name = "anyhow";
-            packageId = "anyhow";
-          }
-          {
-            name = "base16ct";
-            packageId = "base16ct";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "baton-adapters";
-            packageId = "baton-adapters";
-          }
-          {
-            name = "baton-core";
-            packageId = "baton-core";
-          }
-          {
-            name = "serde";
-            packageId = "serde";
-            usesDefaultFeatures = false;
-            features = [ "derive" "std" ];
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-            usesDefaultFeatures = false;
-            features = [ "std" ];
-          }
-          {
-            name = "sha2";
-            packageId = "sha2";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "tar";
-            packageId = "tar";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "tempfile";
-            packageId = "tempfile";
-          }
-          {
-            name = "zstd";
-            packageId = "zstd";
-            usesDefaultFeatures = false;
-          }
-        ];
-
-      };
-      "baton-cli" = rec {
-        crateName = "baton-cli";
-        version = "0.1.0";
-        edition = "2024";
-        crateBin = [
-          {
-            name = "baton";
-            path = "src/main.rs";
-            requiredFeatures = [ ];
-          }
-        ];
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/baton-cli; };
-        dependencies = [
-          {
-            name = "anyhow";
-            packageId = "anyhow";
-          }
-          {
-            name = "baton-adapters";
-            packageId = "baton-adapters";
-          }
-          {
-            name = "baton-bundle";
-            packageId = "baton-bundle";
-          }
-          {
-            name = "baton-core";
-            packageId = "baton-core";
-          }
-          {
-            name = "clap";
-            packageId = "clap";
-            usesDefaultFeatures = false;
-            features = [ "derive" "error-context" "help" "std" "usage" ];
-          }
-          {
-            name = "windows-sys";
-            packageId = "windows-sys 0.101.0";
-            usesDefaultFeatures = false;
-            target = { target, features }: (target."windows" or false);
-            features = [ "Win32_System_Console" ];
-          }
-        ];
-        devDependencies = [
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-            usesDefaultFeatures = false;
-            features = [ "std" ];
-          }
-          {
-            name = "tar";
-            packageId = "tar";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "tempfile";
-            packageId = "tempfile";
-          }
-          {
-            name = "zstd";
-            packageId = "zstd";
-            usesDefaultFeatures = false;
-          }
-        ];
-
-      };
-      "baton-core" = rec {
-        crateName = "baton-core";
-        version = "0.1.0";
-        edition = "2024";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/baton-core; };
-        libName = "baton_core";
-        dependencies = [
-          {
-            name = "anyhow";
-            packageId = "anyhow";
-          }
-          {
-            name = "base16ct";
-            packageId = "base16ct";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "directories";
-            packageId = "directories";
-          }
-          {
-            name = "hostname";
-            packageId = "hostname";
-          }
-          {
-            name = "jiff";
-            packageId = "jiff";
-          }
-          {
-            name = "rayon";
-            packageId = "rayon";
-          }
-          {
-            name = "rusqlite";
-            packageId = "rusqlite";
-            usesDefaultFeatures = false;
-            features = [ "bundled" "cache" ];
-          }
-          {
-            name = "serde";
-            packageId = "serde";
-            usesDefaultFeatures = false;
-            features = [ "derive" "std" ];
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-            usesDefaultFeatures = false;
-            features = [ "std" ];
-          }
-          {
-            name = "sha2";
-            packageId = "sha2";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "thiserror";
-            packageId = "thiserror";
-          }
-          {
-            name = "uuid";
-            packageId = "uuid";
-            usesDefaultFeatures = false;
-            features = [ "std" "v4" "v5" "v7" ];
-          }
-          {
-            name = "zstd";
-            packageId = "zstd";
-            usesDefaultFeatures = false;
-          }
-        ];
-        devDependencies = [
-          {
-            name = "tempfile";
-            packageId = "tempfile";
-          }
-        ];
-
       };
       "bitflags" = rec {
         crateName = "bitflags";
@@ -2761,6 +2478,289 @@ rec {
         libName = "unicode_ident";
         authors = [
           "David Tolnay <dtolnay@gmail.com>"
+        ];
+
+      };
+      "unihistory-adapters" = rec {
+        crateName = "unihistory-adapters";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-adapters; };
+        libName = "unihistory_adapters";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "md-5";
+            packageId = "md-5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate-flate2-zlib-rs" ];
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "unihistory-bundle" = rec {
+        crateName = "unihistory-bundle";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-bundle; };
+        libName = "unihistory_bundle";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+            features = [ "derive" "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "unihistory-adapters";
+            packageId = "unihistory-adapters";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "unihistory-cli" = rec {
+        crateName = "unihistory-cli";
+        version = "0.1.0";
+        edition = "2024";
+        crateBin = [
+          {
+            name = "unihistory";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-cli; };
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "clap";
+            packageId = "clap";
+            usesDefaultFeatures = false;
+            features = [ "derive" "error-context" "help" "std" "usage" ];
+          }
+          {
+            name = "unihistory-adapters";
+            packageId = "unihistory-adapters";
+          }
+          {
+            name = "unihistory-bundle";
+            packageId = "unihistory-bundle";
+          }
+          {
+            name = "unihistory-core";
+            packageId = "unihistory-core";
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_System_Console" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "unihistory-core" = rec {
+        crateName = "unihistory-core";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/unihistory-core; };
+        libName = "unihistory_core";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "directories";
+            packageId = "directories";
+          }
+          {
+            name = "hostname";
+            packageId = "hostname";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            usesDefaultFeatures = false;
+            features = [ "bundled" "cache" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+            features = [ "derive" "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            usesDefaultFeatures = false;
+            features = [ "std" "v4" "v5" "v7" ];
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
         ];
 
       };
