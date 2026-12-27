@@ -3,4 +3,4 @@ mod parser;
 mod project;
 mod writer;
 
-pub use adapter::MastracodeAdapter;
+pub use self::adapter::MastracodeAdapter;

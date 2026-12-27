@@ -11,13 +11,13 @@ use serde_json::Value;
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json, unit};
 
-// Lines baton adds only to keep Vibe's tool calls answered, which the reader leaves out
+// Lines baton adds only to keep Vibe's tool calls answered, which the reader leaves out.
 pub(super) const SYNTHETIC_PREFIX: &str = "baton-synthetic-";
 const ERROR_OPEN: &str = "<tool_error>";
 const ERROR_CLOSE: &str = "</tool_error>";
 const CANCELLED_OPEN: &str = "<user_cancellation>";
 const CANCELLED_CLOSE: &str = "</user_cancellation>";
-// The envelope Vibe wraps a compaction summary in, which older versions logged as one message
+// The envelope Vibe wraps a compaction summary in, which older versions logged as one message.
 pub(super) const SUMMARY_TAGS: [&str; 4] = [
     "<previous_user_messages>",
     "</previous_user_messages>",
@@ -25,23 +25,18 @@ pub(super) const SUMMARY_TAGS: [&str; 4] = [
     "</compaction_summary>",
 ];
 
-// Reads the messages of a Vibe session, which carry neither ids nor timestamps
+// Reads the messages of a Vibe session, which carry neither ids nor timestamps.
 pub(super) struct MessageParser<'a> {
     blobs: &'a Blobs,
-    // File images are relative to the session folder when Vibe did not record them absolute
+    // File images are relative to the session folder when Vibe did not record them absolute.
     dir: PathBuf,
     last: Option<String>,
     timestamp: String,
 }
 
 impl<'a> MessageParser<'a> {
-    pub(super) fn new(
-        blobs: &'a Blobs,
-        dir: &Path,
-        leaf: Option<&str>,
-        timestamp: String,
-    ) -> MessageParser<'a> {
-        MessageParser {
+    pub(super) fn new(blobs: &'a Blobs, dir: &Path, leaf: Option<&str>, timestamp: String) -> Self {
+        Self {
             blobs,
             dir: dir.to_path_buf(),
             last: leaf.map(String::from),
@@ -56,7 +51,7 @@ impl<'a> MessageParser<'a> {
         };
         let injected = message["injected"] == true;
         let bodies = match message["role"].as_str().unwrap_or_default() {
-            // Every request to the model starts at the latest compaction, which keeps the user messages before it
+            // Every request to the model starts at the latest compaction, which keeps the user messages before it.
             "user"
                 if message["context_boundary"] == "compaction"
                     || (injected && SUMMARY_TAGS.iter().all(|tag| content.contains(tag))) =>
@@ -64,10 +59,7 @@ impl<'a> MessageParser<'a> {
                 vec![Body::Compaction(Compaction { summary: content })]
             }
             "user" if !injected => {
-                let attached = message["images"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                let attached = message["images"].as_array().map_or(&[][..], Vec::as_slice);
                 let mut found = Vec::new();
                 for attachment in attached {
                     found.extend(self.image(attachment)?);
@@ -93,8 +85,7 @@ impl<'a> MessageParser<'a> {
                 bodies.extend(normalize::assistant(&content));
                 let calls = message["tool_calls"]
                     .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 for call in calls {
                     bodies.push(Body::ToolCall(unit::decode_function_call(
                         call,
@@ -120,17 +111,14 @@ impl<'a> MessageParser<'a> {
         Ok(bodies)
     }
 
-    // baton keeps the error flag and the images, which Vibe has no place for, in the result's private output
+    // baton keeps the error flag and the images, which Vibe has no place for, in the result's private output.
     fn baton_result(&self, message: &Value, content: String, marker: &Value) -> Result<ToolResult> {
         let is_error = marker["is_error"] == true;
         let text = match unwrapped(&content, ERROR_OPEN, ERROR_CLOSE) {
             Some(text) if is_error => text.to_owned(),
             _ => content,
         };
-        let entries = marker["images"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let entries = marker["images"].as_array().map_or(&[][..], Vec::as_slice);
         let mut attached = Vec::new();
         for entry in entries {
             if let (Some(mime), Some(bytes)) = (
@@ -167,14 +155,12 @@ impl<'a> MessageParser<'a> {
     }
 }
 
-// Vibe wraps a whole failed or cancelled result in a tag that tells the model what happened
+// Vibe wraps a whole failed or cancelled result in a tag that tells the model what happened.
 fn native_result(message: &Value, content: String, cancelled: bool) -> Result<ToolResult> {
-    let (text, wrapped) = match unwrapped(&content, ERROR_OPEN, ERROR_CLOSE)
+    let (text, wrapped) = unwrapped(&content, ERROR_OPEN, ERROR_CLOSE)
         .or_else(|| unwrapped(&content, CANCELLED_OPEN, CANCELLED_CLOSE))
-    {
-        Some(text) => (text.to_owned(), true),
-        None => (content, false),
-    };
+        .map(str::to_owned)
+        .map_or((content, false), |text| (text, true));
     Ok(ToolResult {
         call_id: normalize::call_id(&message["tool_call_id"])?,
         text,
@@ -188,19 +174,19 @@ fn unwrapped<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
 }
 
 impl Parser for MessageParser<'_> {
-    fn line(&mut self, offset: u64, message: Value) -> Result<Line> {
-        let bodies = self.bodies(&message)?;
+    fn line(&mut self, offset: u64, value: Value) -> Result<Line> {
+        let bodies = self.bodies(&value)?;
         if bodies.is_empty() {
             return Ok(Line::Skip);
         }
-        // Lines have no ids, so their byte offsets stand in
+        // Lines have no ids, so their byte offsets stand in.
         let id = offset.to_string();
         let parent = self.last.replace(id.clone());
         let mut drafts = Vec::with_capacity(bodies.len());
         for body in bodies {
             drafts.push(Draft {
                 timestamp: self.timestamp.clone(),
-                native_entry_id: json::string(&message["message_id"]),
+                native_entry_id: json::string(&value["message_id"]),
                 body,
             });
         }
@@ -212,7 +198,7 @@ impl Parser for MessageParser<'_> {
         }))
     }
 
-    // The session facts live in `meta.json`, which the adapter reads
+    // The session facts live in `meta.json`, which the adapter reads.
     fn finish(self) -> Info {
         Info::default()
     }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -10,7 +10,8 @@ use crate::model::Record;
 use crate::storage::Blobs;
 use crate::{Event, Link, Session, SessionMeta};
 
-/// The write-once data directory of compressed event segments, records and blobs.
+/// The write-once data directory of compressed event segments, records, and blobs.
+#[derive(Debug)]
 pub struct Store {
     root: PathBuf,
     host: String,
@@ -23,8 +24,8 @@ pub(crate) struct SessionFiles {
 }
 
 impl Store {
-    pub(crate) fn new(root: PathBuf, host: String) -> Store {
-        Store { root, host }
+    pub(crate) const fn new(root: PathBuf, host: String) -> Self {
+        Self { root, host }
     }
 
     pub(crate) fn host(&self) -> &str {
@@ -32,10 +33,14 @@ impl Store {
     }
 
     /// Loads a session with all of its events.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading or parsing the session's event segments or records fails.
     pub fn load(&self, id: &str) -> Result<Session> {
         let events = self.events(id)?;
         let records = self.records(id)?;
-        let meta = self.metadata(id, &records, &events);
+        let meta = metadata(id, &records, &events);
         Ok(Session::new(meta, events))
     }
 
@@ -116,7 +121,7 @@ impl Store {
     }
 
     pub(crate) fn record_meta(&self, id: &str) -> Result<SessionMeta> {
-        Ok(self.metadata(id, &self.records(id)?, &[]))
+        Ok(metadata(id, &self.records(id)?, &[]))
     }
 
     pub(crate) fn link_versions(&self, id: &str) -> Result<Vec<(String, Link)>> {
@@ -133,7 +138,7 @@ impl Store {
         names: &[String],
     ) -> Result<(SessionMeta, Vec<(String, Link)>)> {
         let records = self.read_records(id, names)?;
-        let meta = self.metadata(id, &records, &[]);
+        let meta = metadata(id, &records, &[]);
         let links = records
             .into_iter()
             .filter_map(|(name, record)| record.link.map(|link| (name, link)))
@@ -176,58 +181,6 @@ impl Store {
             );
         }
         Ok(events)
-    }
-
-    fn metadata(&self, id: &str, records: &[(String, Record)], events: &[Event]) -> SessionMeta {
-        let mut meta = SessionMeta {
-            id: id.to_owned(),
-            title: None,
-            cwd: None,
-            project: None,
-            created: events
-                .iter()
-                .map(|event| event.timestamp.as_str())
-                .min()
-                .unwrap_or_default()
-                .to_owned(),
-            updated: events
-                .iter()
-                .map(|event| event.timestamp.as_str())
-                .max()
-                .unwrap_or_default()
-                .to_owned(),
-            parent: None,
-            links: Vec::new(),
-        };
-        let mut links = HashMap::new();
-        for (_, record) in records {
-            if record.title.is_some() {
-                meta.title.clone_from(&record.title);
-            }
-            if record.cwd.is_some() {
-                meta.cwd.clone_from(&record.cwd);
-            }
-            if record.project.is_some() {
-                meta.project.clone_from(&record.project);
-            }
-            if let Some(created) = &record.created {
-                meta.created.clone_from(created);
-            }
-            if record.parent.is_some() {
-                meta.parent.clone_from(&record.parent);
-            }
-            if let Some(link) = &record.link {
-                links.insert(
-                    (link.host.clone(), link.agent, link.native_id.clone()),
-                    link.clone(),
-                );
-            }
-        }
-        meta.links = links.into_values().filter(|link| !link.removed).collect();
-        meta.links.sort_by(|a, b| {
-            (&a.host, a.agent.name(), &a.native_id).cmp(&(&b.host, b.agent.name(), &b.native_id))
-        });
-        meta
     }
 
     pub(crate) fn create(
@@ -311,6 +264,58 @@ impl Store {
     }
 }
 
+fn metadata(id: &str, records: &[(String, Record)], events: &[Event]) -> SessionMeta {
+    let mut meta = SessionMeta {
+        id: id.to_owned(),
+        title: None,
+        cwd: None,
+        project: None,
+        created: events
+            .iter()
+            .map(|event| event.timestamp.as_str())
+            .min()
+            .unwrap_or_default()
+            .to_owned(),
+        updated: events
+            .iter()
+            .map(|event| event.timestamp.as_str())
+            .max()
+            .unwrap_or_default()
+            .to_owned(),
+        parent: None,
+        links: Vec::new(),
+    };
+    let mut links = HashMap::new();
+    for (_, record) in records {
+        if record.title.is_some() {
+            meta.title.clone_from(&record.title);
+        }
+        if record.cwd.is_some() {
+            meta.cwd.clone_from(&record.cwd);
+        }
+        if record.project.is_some() {
+            meta.project.clone_from(&record.project);
+        }
+        if let Some(created) = &record.created {
+            meta.created.clone_from(created);
+        }
+        if record.parent.is_some() {
+            meta.parent.clone_from(&record.parent);
+        }
+        if let Some(link) = &record.link {
+            links.insert(
+                (link.host.clone(), link.agent, link.native_id.clone()),
+                link.clone(),
+            );
+        }
+    }
+    meta.links = links.into_values().filter(|link| !link.removed).collect();
+    meta.links.sort_by(|a, b| {
+        (&a.host, a.agent.name(), &a.native_id).cmp(&(&b.host, b.agent.name(), &b.native_id))
+    });
+    meta
+}
+
 fn encode_segment(events: &[Event]) -> Result<Vec<u8>> {
     let mut lines = Vec::new();
     for event in events {
@@ -337,16 +342,33 @@ pub(crate) fn record_order(name: &str) -> (&str, &str) {
     (uuid, name)
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_temp_file(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let name = path.file_name().expect("store paths end in a file name");
     let temporary = path.with_file_name(format!(
         ".{}-{}.tmp",
         name.to_string_lossy(),
-        Uuid::now_v7()
+        Uuid::new_v4()
     ));
-    fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .with_context(|| format!("creating {}", temporary.display()))?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(fs::remove_file(&temporary));
+        return Err(error).with_context(|| format!("writing {}", temporary.display()));
+    }
+    Ok(temporary)
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temporary = write_temp_file(path, bytes)?;
     let result = fs::hard_link(&temporary, path);
-    fs::remove_file(&temporary)?;
+    if let Err(remove_error) = fs::remove_file(&temporary)
+        && result.is_ok()
+    {
+        return Err(remove_error).with_context(|| format!("removing {}", temporary.display()));
+    }
     match result {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
@@ -355,9 +377,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
-    let name = path.file_name().expect("store paths end in a file name");
-    let temporary = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
-    fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
-
-    fs::rename(&temporary, path).with_context(|| format!("publishing {}", path.display()))
+    let temporary = write_temp_file(path, bytes)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        drop(fs::remove_file(&temporary));
+        return Err(error).with_context(|| format!("publishing {}", path.display()));
+    }
+    Ok(())
 }

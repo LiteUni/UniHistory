@@ -1,7 +1,7 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
@@ -16,9 +16,10 @@ use crate::vibe::fingerprint::fingerprint;
 use crate::vibe::parser::{legacy, unified};
 use crate::vibe::writer;
 
-/// Sessions of [Mistral Vibe](https://github.com/mistralai/mistral-vibe): a folder per session in its session log directory, holding `messages.jsonl` and `meta.json`, and the sessions of Vibe 3's Unified store in its `unified` subdirectory
+/// Sessions of [Mistral Vibe](https://github.com/mistralai/mistral-vibe): a folder per session in its session log directory, holding `messages.jsonl` and `meta.json`, and the sessions of Vibe 3's Unified store in its `unified` subdirectory.
 ///
-/// baton writes folders, which Vibe 3 imports into its store when it resumes them. A session continued there keeps the folder's id and reads as the folder's conversation followed by what Vibe 3 added
+/// baton writes folders, which Vibe 3 imports into its store when it resumes them. A session continued there keeps the folder's id and reads as the folder's conversation followed by what Vibe 3 added.
+#[derive(Debug)]
 pub struct VibeAdapter {
     sessions: PathBuf,
     sessions_lock: Mutex<()>,
@@ -26,14 +27,19 @@ pub struct VibeAdapter {
 
 impl VibeAdapter {
     /// An adapter for the Vibe session log directory `sessions`.
-    pub fn new(sessions: PathBuf) -> VibeAdapter {
-        VibeAdapter {
+    #[must_use]
+    pub const fn new(sessions: PathBuf) -> Self {
+        Self {
             sessions,
             sessions_lock: Mutex::new(()),
         }
     }
 
     /// The session log directory: `VIBE_SESSION_LOGGING__SAVE_DIR`, or else `logs/session` in `VIBE_HOME` or `~/.vibe`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if neither environment variable is set and the home directory cannot be determined.
     pub fn default_sessions() -> Result<PathBuf> {
         if let Some(dir) = files::env_dir("VIBE_SESSION_LOGGING__SAVE_DIR") {
             return Ok(dir);
@@ -45,7 +51,7 @@ impl VibeAdapter {
         Ok(home.join("logs").join("session"))
     }
 
-    // Vibe resumes the folder whose name ends in the first eight characters of the id, so those have to be unique
+    // Vibe resumes the folder whose name ends in the first eight characters of the id, so those have to be unique.
     fn unused_id(&self, seed: Option<Uuid>) -> Result<String> {
         let names: Vec<String> = files::read_dir(&self.sessions)?
             .iter()
@@ -76,14 +82,14 @@ impl Source for VibeAdapter {
         let root = path.unwrap_or(&self.sessions);
         let absolute;
         let root = if root.is_file() {
-            absolute = std::path::absolute(root)?;
+            absolute = path::absolute(root)?;
             absolute.parent().expect("a file lies in a session folder")
         } else {
             root
         };
-        // Vibe 3 writes a `meta.json` into its own session folders too, and a read looks for the imported folder beside the store, which a relative path may not reach
+        // Vibe 3 writes a `meta.json` into its own session folders too, and a read looks for the imported folder beside the store, which a relative path may not reach.
         if root.join("CURRENT").is_file() {
-            let dir = std::path::absolute(root)?;
+            let dir = path::absolute(root)?;
             let current = dir.join("CURRENT");
             let store = dir.parent().expect("a session folder lies in its store");
             let mut sessions = unified_sessions(store)?;
@@ -94,11 +100,15 @@ impl Source for VibeAdapter {
             return Ok(probe_legacy(root)?.into_iter().collect());
         }
         let unified_sessions = unified_sessions(&root.join("unified"))?;
+        let unified_ids: HashSet<&str> = unified_sessions
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect();
         let mut sessions = Vec::new();
         for dir in files::read_dir(root)? {
-            // A session Vibe 3 imported from a folder takes the folder's place
+            // A session Vibe 3 imported from a folder takes the folder's place.
             if let Some(session) = probe_legacy(&dir)?
-                && !unified_sessions.iter().any(|other| other.id == session.id)
+                && !unified_ids.contains(session.id.as_str())
             {
                 sessions.push(session);
             }
@@ -122,17 +132,20 @@ impl Source for VibeAdapter {
 }
 
 impl Adapter for VibeAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let created = export.created;
         let Some(started) = time::parse(created) else {
             bail!("session creation time `{created}` is not RFC 3339");
         };
         let lines = writer::messages(export.events, blobs)?;
-        let guard = self.sessions_lock.lock().unwrap();
+        let guard = self
+            .sessions_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let id = self.unused_id(export.seed)?;
         let dir = self.sessions.join(format!(
             "session_{}_{}",
-            started.format("%Y%m%d_%H%M%S"),
+            started.strftime("%Y%m%d_%H%M%S"),
             &id[..8]
         ));
         fs::create_dir_all(&self.sessions)?;
@@ -151,7 +164,7 @@ impl Adapter for VibeAdapter {
         let username = env::var("USER")
             .or_else(|_| env::var("USERNAME"))
             .unwrap_or_else(|_| "unknown".into());
-        // Vibe rejects metadata without these fields, and appends to the log only while the fingerprint matches its last line
+        // Vibe rejects metadata without these fields, and appends to the log only while the fingerprint matches its last line.
         let meta = json!({
             "session_id": id,
             "parent_session_id": null,
@@ -193,7 +206,7 @@ impl Adapter for VibeAdapter {
         files::remove_empty_dir(dir)
     }
 
-    // Vibe runs a resumed session in the directory it starts in, and resumes a session of its store under the id Vibe gave it
+    // Vibe runs a resumed session in the directory it starts in, and resumes a session of its store under the id Vibe gave it.
     fn resume_command(&self, session: &NativeSession, cwd: &Path) -> Command {
         let id = session_id(&session.path).unwrap_or(&session.id);
         let mut command = program::command("vibe");
@@ -233,16 +246,16 @@ fn probe_legacy(dir: &Path) -> Result<Option<NativeSession>> {
 fn unified_sessions(root: &Path) -> Result<Vec<NativeSession>> {
     let mut generations = Vec::new();
     for dir in files::read_dir(root)? {
-        // The store keeps a catalog beside the session folders, and passes over a session it cannot load
+        // The store keeps a catalog beside the session folders, and passes over a session it cannot load.
         let Ok(generation) = unified::Generation::open(&dir) else {
             continue;
         };
-        // A subagent's session resumes only through its parent's
+        // A subagent's session resumes only through its parent's.
         if generation.runtime["identity"]["kind"] != "subagent" {
             generations.push(generation);
         }
     }
-    // Of several imports of one legacy folder, Vibe resumes the earliest
+    // Of several imports of one legacy folder, Vibe resumes the earliest.
     generations.sort_by(|a, b| a.import_order().cmp(&b.import_order()));
     let mut claimed = HashSet::new();
 

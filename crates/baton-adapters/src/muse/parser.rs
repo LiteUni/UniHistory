@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use crate::muse::markers;
 use crate::support::{json, normalize};
 
-// Muse marks the results of failed tools only in their text
+// Muse marks the results of failed tools only in their text.
 const FAILED: &str = "tool failed: ";
 
-// Reads a Muse session log, one stream of envelopes whose order is the conversation
+// Reads a Muse session log, one stream of envelopes whose order is the conversation.
 pub(super) struct LogParser<'a> {
     session: &'a str,
     last: Option<String>,
@@ -18,8 +18,8 @@ pub(super) struct LogParser<'a> {
 }
 
 impl<'a> LogParser<'a> {
-    pub(super) fn new(session: &'a str, leaf: Option<&str>) -> LogParser<'a> {
-        LogParser {
+    pub(super) fn new(session: &'a str, leaf: Option<&str>) -> Self {
+        Self {
             session,
             last: leaf.map(String::from),
             model: None,
@@ -27,7 +27,7 @@ impl<'a> LogParser<'a> {
         }
     }
 
-    // Records mirrored from other streams belong to those streams
+    // Records mirrored from other streams belong to those streams.
     fn bodies(&mut self, envelope: &Value) -> Result<Vec<Body>> {
         if envelope["stream"]["id"] != self.session {
             return Ok(Vec::new());
@@ -49,9 +49,10 @@ impl<'a> LogParser<'a> {
                 }
                 Vec::new()
             }
-            // Muse names sessions with random handles until the user names them
+            // Muse names sessions with random handles until the user names them.
             "session.name.changed" if payload["source"] == "user" => {
-                self.info.title = json::string(&payload["new_name"]).or(self.info.title.take());
+                self.info.title =
+                    json::string(&payload["new_name"]).or_else(|| self.info.title.take());
                 Vec::new()
             }
             "run.model.configured" => self.model(&payload["record"]["model_id"]),
@@ -71,8 +72,7 @@ impl<'a> LogParser<'a> {
             "assistant_tool_calls_committed" => {
                 let calls = event["tool_calls"]
                     .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 let mut bodies = Vec::with_capacity(calls.len());
                 for call in calls {
                     let id = if call["call_id"].is_string() {
@@ -89,10 +89,7 @@ impl<'a> LogParser<'a> {
                 bodies
             }
             "tool_result_batch_committed" | "tool_results_committed" => {
-                let results = event["results"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                let results = event["results"].as_array().map_or(&[][..], Vec::as_slice);
                 results.iter().map(result).collect::<Result<_>>()?
             }
             "tool_result_committed" | "tool_result" => vec![result(event)?],
@@ -108,7 +105,7 @@ impl<'a> LogParser<'a> {
                 }
             }
             "model_completed" => self.model(&event["model"]),
-            // Muse keeps no summary of its own compactions in the log, so the history stays in force
+            // Muse keeps no summary of its own compactions in the log, so the history stays in force.
             "context_compaction_installed" => vec![Body::Meta(json!({"type": "compaction"}))],
             _ => Vec::new(),
         };
@@ -126,7 +123,7 @@ impl<'a> LogParser<'a> {
     }
 }
 
-// A prompt is what the user typed, unless baton wrote a marker turn
+// A prompt is what the user typed, unless baton wrote a marker turn.
 fn prompt(text: &str) -> Vec<Body> {
     if text == markers::CONTINUATION {
         return Vec::new();
@@ -159,21 +156,18 @@ fn result(entry: &Value) -> Result<Body> {
 }
 
 impl Parser for LogParser<'_> {
-    fn line(&mut self, offset: u64, line: Value) -> Result<Line> {
-        // A retained frame carries envelopes serialized as strings; markers stand in for omitted live records
-        let envelopes: Vec<Value> = if line.get("retained_marker").is_some() {
+    fn line(&mut self, offset: u64, value: Value) -> Result<Line> {
+        // A retained frame carries envelopes serialized as strings; markers stand in for omitted live records.
+        let envelopes: Vec<Value> = if value.get("retained_marker").is_some() {
             Vec::new()
-        } else if line.get("retained_frame").is_some() {
-            let children = line["children"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+        } else if value.get("retained_frame").is_some() {
+            let children = value["children"].as_array().map_or(&[][..], Vec::as_slice);
             children
                 .iter()
                 .filter_map(|child| serde_json::from_str(child["record_json"].as_str()?).ok())
                 .collect()
         } else {
-            vec![line]
+            vec![value]
         };
         let mut drafts = Vec::new();
         for envelope in &envelopes {
@@ -193,7 +187,7 @@ impl Parser for LogParser<'_> {
         if drafts.is_empty() {
             return Ok(Line::Skip);
         }
-        // Lines have no ids of their own, so their byte offsets stand in
+        // Lines have no ids of their own, so their byte offsets stand in.
         let id = offset.to_string();
         let parent = self.last.replace(id.clone());
         Ok(Line::Node(Node {

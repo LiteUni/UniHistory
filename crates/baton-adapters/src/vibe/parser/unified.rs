@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use baton_core::journal::{self, Line, Parser};
@@ -11,10 +12,10 @@ use super::{MessageParser, SUMMARY_TAGS, legacy};
 use crate::support::{files, identifiers, json};
 
 const STORE_FORMAT: &str = "mistral.vibe.unified-session-store/v1";
-// The newest revision of the store layout this reader knows, the one Vibe 3.1 writes
+// The newest revision of the store layout this reader knows, the one Vibe 3.1 writes.
 const STORE_FORMAT_MINOR: u64 = 10;
 
-// Reads the published generation of a session. One Vibe imported from a legacy folder starts with the folder's own read while the folder still holds what Vibe imported, since the import drops what baton keeps beside Vibe's fields
+// Reads the published generation of a session. One Vibe imported from a legacy folder starts with the folder's own read while the folder still holds what Vibe imported, since the import drops what baton keeps beside Vibe's fields.
 pub(in crate::vibe) fn read(current: &Path, blobs: &Blobs) -> Result<NativeRead> {
     let dir = current
         .parent()
@@ -25,7 +26,7 @@ pub(in crate::vibe) fn read(current: &Path, blobs: &Blobs) -> Result<NativeRead>
     let mut messages = generation.messages()?;
     let (mut drafts, mut info) = match generation.imported_folder()? {
         Some((folder, imported)) => {
-            // A compaction leaves the imported messages out of the context
+            // A compaction leaves the imported messages out of the context.
             if compaction_head(&messages) == 0 {
                 ensure!(
                     imported <= messages.len(),
@@ -39,20 +40,20 @@ pub(in crate::vibe) fn read(current: &Path, blobs: &Blobs) -> Result<NativeRead>
         }
         None => (Vec::new(), Info::default()),
     };
-    // Messages have no timestamps, and the ones not imported came with the published generation
+    // Messages have no timestamps, and the ones not imported came with the published generation.
     let saved = json::timestamp(&generation.manifest["created_at"], &time::now());
     let mut own = parse(
         legacy_lines(messages),
         MessageParser::new(blobs, dir, None, saved),
     )?;
-    // What the session added after an import ran on the model its own metadata names
+    // What the session added after an import ran on the model its own metadata names.
     if let Some(meta) = legacy::meta(dir) {
         legacy::prepend_model(&meta, &mut own);
     }
     drafts.extend(own);
     let session = &state["session"];
     info.cwd = json::string(&generation.runtime["session_metadata"]["cwd"]).or(info.cwd);
-    // Vibe leaves an imported folder's title behind, so only a rename there replaces it
+    // Vibe leaves an imported folder's title behind, so only a rename there replaces it.
     if info.title.is_none() || session["titleSource"] == "manual" {
         info.title = json::string(&session["title"]);
     }
@@ -69,39 +70,35 @@ pub(in crate::vibe) fn read(current: &Path, blobs: &Blobs) -> Result<NativeRead>
     })
 }
 
-// The generation a session's `CURRENT` pointer publishes
+// The generation a session's `CURRENT` pointer publishes.
 pub(in crate::vibe) struct Generation {
     pub(in crate::vibe) session_id: String,
     pub(in crate::vibe) session_dir: PathBuf,
-    generation_dir: PathBuf,
+    dir: PathBuf,
     pointer: Value,
     manifest: Value,
     pub(in crate::vibe) runtime: Value,
 }
 
 impl Generation {
-    pub(in crate::vibe) fn open(session_dir: &Path) -> Result<Generation> {
+    pub(in crate::vibe) fn open(session_dir: &Path) -> Result<Self> {
         let current = session_dir.join("CURRENT");
         let pointer: Value = serde_json::from_slice(
             &fs::read(&current).with_context(|| format!("reading {}", current.display()))?,
         )
         .with_context(|| format!("parsing {}", current.display()))?;
-        let generation_dir = session_dir
-            .join("generations")
-            .join(pointer["generation"].as_str().unwrap_or_default());
-        let manifest = document(
-            &generation_dir.join("manifest.json"),
-            &pointer["manifest_sha256"],
-        )?;
-        let runtime = recorded(&generation_dir, &manifest["runtime_state"])?;
-        Ok(Generation {
+        let generation = pointer["generation"].as_str().unwrap_or_default();
+        let dir = safe_join(&session_dir.join("generations"), generation)?;
+        let manifest = document(&dir.join("manifest.json"), &pointer["manifest_sha256"])?;
+        let runtime = recorded(&dir, &manifest["runtime_state"])?;
+        Ok(Self {
             session_id: session_dir
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
             session_dir: session_dir.to_path_buf(),
-            generation_dir,
+            dir,
             pointer,
             manifest,
             runtime,
@@ -110,7 +107,7 @@ impl Generation {
 
     fn check_format(&self) -> Result<()> {
         let format = &self.pointer["store_format"];
-        // Pointers written before the store numbered its revisions leave the revision out
+        // Pointers written before the store numbered its revisions leave the revision out.
         let minor = self.pointer["store_format_minor"].as_u64().unwrap_or(1);
         if *format != STORE_FORMAT || minor > STORE_FORMAT_MINOR {
             bail!(
@@ -121,7 +118,7 @@ impl Generation {
         Ok(())
     }
 
-    // The legacy session Vibe imported this one from
+    // The legacy session Vibe imported this one from.
     fn legacy_source(&self) -> Option<&Value> {
         let source = &self.runtime["import_provenance"]["source"];
         (source["backend"] == "legacy").then_some(source)
@@ -138,7 +135,7 @@ impl Generation {
         )
     }
 
-    // The legacy folder Vibe imported the session from, and how many of its messages it imported, while the folder still holds what Vibe imported. A rewind replaces the context in place, after which it need not start with those messages
+    // The legacy folder Vibe imported the session from, and how many of its messages it imported, while the folder still holds what Vibe imported. A rewind replaces the context in place, after which it need not start with those messages.
     fn imported_folder(&self) -> Result<Option<(PathBuf, usize)>> {
         let Some(source) = self.legacy_source() else {
             return Ok(None);
@@ -152,7 +149,7 @@ impl Generation {
             .and_then(Path::parent)
             .expect("the Unified store lies in the session log directory");
         let id = source["session_id"].as_str().unwrap_or_default();
-        // Vibe finds a legacy session by the first eight characters of its id, which end the folder's name
+        // Vibe finds a legacy session by the first eight characters of its id, which end the folder's name.
         let suffix = format!("_{}", id.get(..8).unwrap_or(id));
         for dir in files::read_dir(root)? {
             if !dir.to_string_lossy().ends_with(&suffix) {
@@ -165,7 +162,7 @@ impl Generation {
                 continue;
             };
             if source["store_revision"] == store_revision(&meta, &messages) {
-                // Vibe imports every message but the system prompt
+                // Vibe imports every message but the system prompt.
                 let count = journal::lines(&messages)
                     .filter(|line| {
                         serde_json::from_slice::<Value>(line.bytes)
@@ -178,26 +175,27 @@ impl Generation {
         Ok(None)
     }
 
-    fn journal(&self) -> PathBuf {
-        self.session_dir.join(
+    fn journal(&self) -> Result<PathBuf> {
+        safe_join(
+            &self.session_dir,
             self.manifest["recovery_journal_segment"]["path"]
                 .as_str()
                 .unwrap_or_default(),
         )
     }
 
-    // Vibe publishes a generation by replacing `CURRENT`, and journals what happens until the next one
+    // Vibe publishes a generation by replacing `CURRENT`, and journals what happens until the next one.
     pub(in crate::vibe) fn stamp(&self) -> Result<Stamp> {
         let mut stamp = Stamp::of(&self.session_dir.join("CURRENT"))?;
-        let journal = Stamp::of(&self.journal())?;
+        let journal = Stamp::of(&self.journal()?)?;
         stamp.size += journal.size;
         stamp.mtime = stamp.mtime.max(journal.mtime);
         Ok(stamp)
     }
 
-    // The session's public state, as the recovery journal last set it or else as the generation published it. Vibe folds the journal into a new generation once a turn settles, and only changes to the session itself, such as an automatic title, stay behind
+    // The session's public state, as the recovery journal last set it or else as the generation published it. Vibe folds the journal into a new generation once a turn settles, and only changes to the session itself, such as an automatic title, stay behind.
     fn public_state(&self) -> Result<Value> {
-        let path = self.journal();
+        let path = self.journal()?;
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let mut state = None;
         for line in journal::lines(&bytes) {
@@ -225,22 +223,21 @@ impl Generation {
                 state = Some(latest.take());
             }
         }
-        match state {
-            Some(state) => Ok(state),
-            None => Ok(
-                recorded(&self.generation_dir, &self.manifest["projection_state"])?
+        state.map_or_else(
+            || {
+                Ok(recorded(&self.dir, &self.manifest["projection_state"])?
                     .get_mut("snapshot")
-                    .map(Value::take)
-                    .unwrap_or_default(),
-            ),
-        }
+                    .map_or(Value::Null, Value::take))
+            },
+            Ok,
+        )
     }
 
-    // The context messages of the checkpoint, which Vibe moves into chunks named by their digest when the manifest lists them
+    // The context messages of the checkpoint, which Vibe moves into chunks named by their digest when the manifest lists them.
     fn messages(&self) -> Result<Vec<Value>> {
         let record = &self.manifest["checkpoint"];
         let Some(chunks) = record["chunks"].as_array() else {
-            let mut checkpoint = recorded(&self.generation_dir, record)?;
+            let mut checkpoint = recorded(&self.dir, record)?;
             return match checkpoint.pointer_mut("/context/messages").map(Value::take) {
                 Some(Value::Array(messages)) => Ok(messages),
                 _ => bail!(
@@ -251,10 +248,8 @@ impl Generation {
         };
         let mut messages = Vec::new();
         for chunk in chunks {
-            let path = self
-                .session_dir
-                .join("chunks")
-                .join(format!("{}.json", chunk.as_str().unwrap_or_default()));
+            let chunk_name = format!("{}.json", chunk.as_str().unwrap_or_default());
+            let path = safe_join(&self.session_dir.join("chunks"), &chunk_name)?;
             match document(&path, chunk)? {
                 Value::Array(items) => messages.extend(items),
                 _ => bail!("{} holds no context messages", path.display()),
@@ -264,7 +259,33 @@ impl Generation {
     }
 }
 
-// Vibe stores each document as JSON and a newline, and records the SHA-256 of the JSON
+// Restricts manifest and pointer paths to stay within the store directory, including through symlinks.
+fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
+    let path = Path::new(relative);
+    if relative.is_empty()
+        || !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        bail!("Vibe store path `{relative}` escapes {}", base.display());
+    }
+    let joined = base.join(path);
+    match (fs::canonicalize(base), fs::canonicalize(&joined)) {
+        (Ok(canonical_base), Ok(canonical_target))
+            if !canonical_target.starts_with(&canonical_base) =>
+        {
+            bail!("Vibe store path `{relative}` escapes {}", base.display());
+        }
+        (Err(error), _) | (_, Err(error)) if error.kind() != ErrorKind::NotFound => {
+            return Err(error)
+                .with_context(|| format!("resolving Vibe store path {}", joined.display()));
+        }
+        _ => {}
+    }
+    Ok(joined)
+}
+
+// Vibe stores each document as JSON and a newline, and records the SHA-256 of the JSON.
 fn document(path: &Path, sha256: &Value) -> Result<Value> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let body = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
@@ -277,15 +298,13 @@ fn document(path: &Path, sha256: &Value) -> Result<Value> {
     serde_json::from_slice(body).with_context(|| format!("parsing {}", path.display()))
 }
 
-// A document the manifest records by its file name in the generation folder and its digest
+// A document the manifest records by its file name in the generation folder and its digest.
 fn recorded(generation_dir: &Path, record: &Value) -> Result<Value> {
-    document(
-        &generation_dir.join(record["path"].as_str().unwrap_or_default()),
-        &record["sha256"],
-    )
+    let path = safe_join(generation_dir, record["path"].as_str().unwrap_or_default())?;
+    document(&path, &record["sha256"])
 }
 
-// The revision Vibe records for the legacy folder it imports
+// The revision Vibe records for the legacy folder it imports.
 fn store_revision(meta: &[u8], messages: &[u8]) -> String {
     let mut digest = Sha256::new();
     for part in [
@@ -310,7 +329,7 @@ fn parse(lines: Vec<Value>, mut parser: MessageParser<'_>) -> Result<Vec<Draft>>
     Ok(drafts)
 }
 
-// The lines a legacy log holds for these context messages, so that one parser reads both
+// The lines a legacy log holds for these context messages, so that one parser reads both.
 fn legacy_lines(mut messages: Vec<Value>) -> Vec<Value> {
     let rest = messages.split_off(compaction_head(&messages));
     let mut lines = Vec::with_capacity(rest.len() + 1);
@@ -322,7 +341,7 @@ fn legacy_lines(mut messages: Vec<Value>) -> Vec<Value> {
     lines
 }
 
-// How many messages open a compacted context: an injected preamble, the user messages it carries over and the summary closing them, which older Vibe versions logged as one message, then a reduced view of the messages after the summary that did not fit
+// How many messages open a compacted context: an injected preamble, the user messages it carries over and the summary closing them, which older Vibe versions logged as one message, then a reduced view of the messages after the summary that did not fit.
 fn compaction_head(messages: &[Value]) -> usize {
     let [opening, .., closing] = SUMMARY_TAGS;
     let injected = |message: &Value| message["source"] == "injection";
@@ -341,12 +360,11 @@ fn compaction_head(messages: &[Value]) -> usize {
     summary + 1 + usize::from(messages.get(summary + 1).is_some_and(injected))
 }
 
-// The line a legacy log holds for a context message. A tool result's failure and images go where baton's own lines keep them, since legacy lines have no place for either
+// The line a legacy log holds for a context message. A tool result's failure and images go where baton's own lines keep them, since legacy lines have no place for either.
 fn legacy_line(mut stored: Value) -> Value {
     let content = stored
         .pointer_mut("/message/content")
-        .map(Value::take)
-        .unwrap_or_default();
+        .map_or(Value::Null, Value::take);
     let blocks = array(&content);
     let message = &stored["message"];
     let mut line = json!({"role": message["role"], "injected": stored["source"] == "injection"});
@@ -384,7 +402,7 @@ fn legacy_line(mut stored: Value) -> Value {
     line
 }
 
-// Images the way legacy lines attach them, from image blocks and the image files Vibe embeds as resources
+// Images the way legacy lines attach them, from image blocks and the image files Vibe embeds as resources.
 fn images(blocks: &[Value]) -> Value {
     blocks
         .iter()
@@ -397,7 +415,7 @@ fn images(blocks: &[Value]) -> Value {
             let mime = image["mimeType"]
                 .as_str()
                 .filter(|mime| mime.starts_with("image/"))?;
-            let data = image["data"].as_str().or(image["blob"].as_str())?;
+            let data = image["data"].as_str().or_else(|| image["blob"].as_str())?;
             Some(json!({"mime_type": mime, "data": data}))
         })
         .collect()
@@ -408,5 +426,5 @@ fn text(stored: &Value) -> String {
 }
 
 fn array(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
+    value.as_array().map_or(&[], Vec::as_slice)
 }

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,12 +16,13 @@ use crate::antigravity::summary::{self, Summary};
 use crate::support::protobuf::Message;
 use crate::support::{files, images, json, normalize, sqlite};
 
-// The editor state key holding the trajectory summaries
+// The editor state key holding the trajectory summaries.
 const SUMMARIES_KEY: &str = "antigravityUnifiedStateSync.trajectorySummaries";
 
 /// Conversations of the [Antigravity](https://antigravity.google/) IDE: the transcript logs under `~/.gemini/antigravity-ide/brain`, with titles and workspaces in the editor's state database.
 ///
 /// baton reads them but cannot write them: the logs are derived output and no command opens a given conversation. The logs carry no call ids, so results answer the oldest call still waiting.
+#[derive(Debug)]
 pub struct AntigravityIdeAdapter {
     root: PathBuf,
     user_data: PathBuf,
@@ -28,16 +30,25 @@ pub struct AntigravityIdeAdapter {
 
 impl AntigravityIdeAdapter {
     /// An adapter for the IDE's data directory `root` and the editor's user data directory `user_data`.
-    pub fn new(root: PathBuf, user_data: PathBuf) -> AntigravityIdeAdapter {
-        AntigravityIdeAdapter { root, user_data }
+    #[must_use]
+    pub const fn new(root: PathBuf, user_data: PathBuf) -> Self {
+        Self { root, user_data }
     }
 
     /// The data directory, `~/.gemini/antigravity-ide`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user's home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         Ok(files::home()?.join(".gemini").join("antigravity-ide"))
     }
 
     /// The editor's user data directory, `Antigravity` in the platform's application data or configuration directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the platform's application data directory cannot be determined.
     pub fn default_user_data() -> Result<PathBuf> {
         files::editor_data("Antigravity")
     }
@@ -87,7 +98,7 @@ fn decode_summary(bytes: &[u8]) -> Option<Summary> {
     summary::summary(&bytes)
 }
 
-// The untruncated log when the IDE wrote one
+// The untruncated log when the IDE wrote one.
 fn transcript(dir: &Path) -> Option<PathBuf> {
     let logs = dir.join(".system_generated").join("logs");
     ["transcript_full.jsonl", "transcript.jsonl"]
@@ -111,15 +122,12 @@ impl Source for AntigravityIdeAdapter {
             if !root
                 .file_name()
                 .is_some_and(|name| name == "transcript.jsonl" || name == "transcript_full.jsonl")
-                || !root
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == "logs")
-                || !root
+                || root.parent().and_then(Path::file_name) != Some(OsStr::new("logs"))
+                || root
                     .parent()
                     .and_then(Path::parent)
                     .and_then(Path::file_name)
-                    .is_some_and(|name| name == ".system_generated")
+                    != Some(OsStr::new(".system_generated"))
             {
                 return Ok(sessions);
             }
@@ -183,7 +191,10 @@ impl Source for AntigravityIdeAdapter {
             info: Info {
                 cwd: summary
                     .and_then(|summary| summary.cwd.clone())
-                    .or(reader.workspace.flatten()),
+                    .or(match reader.workspace {
+                        Workspace::Single(path) => Some(path),
+                        Workspace::Unknown | Workspace::Ambiguous => None,
+                    }),
                 title: summary.and_then(|summary| summary.title.clone()),
                 created: summary
                     .and_then(|summary| summary.created.clone())
@@ -197,12 +208,20 @@ impl Source for AntigravityIdeAdapter {
 }
 
 #[derive(Default)]
+enum Workspace {
+    #[default]
+    Unknown,
+    Single(String),
+    Ambiguous,
+}
+
+#[derive(Default)]
 struct LogReader {
     drafts: Vec<Draft>,
     pending: VecDeque<String>,
     created: Option<String>,
-    // The single directory every record names as its workspace, `Some(None)` once they disagree
-    workspace: Option<Option<String>>,
+    // The single directory every record names as its workspace, `Ambiguous` once they disagree.
+    workspace: Workspace,
 }
 
 impl LogReader {
@@ -217,10 +236,10 @@ impl LogReader {
                 [path] => path.as_str().map(String::from),
                 _ => None,
             };
-            self.workspace = match &self.workspace {
-                None => Some(single),
-                Some(known) if *known == single => Some(single),
-                Some(_) => Some(None),
+            self.workspace = match (&self.workspace, single) {
+                (Workspace::Unknown, Some(path)) => Workspace::Single(path),
+                (Workspace::Single(known), Some(path)) if *known == path => Workspace::Single(path),
+                _ => Workspace::Ambiguous,
             };
         }
         let kind = record["type"].as_str().unwrap_or_default();
@@ -232,16 +251,15 @@ impl LogReader {
                     .into_iter()
                     .find_map(json::string)
                     .unwrap_or_default();
-                // The log wraps what the user typed in a request tag, followed by metadata the IDE added
-                let text = match text.strip_prefix("<USER_REQUEST>") {
-                    Some(rest) => rest
-                        .split("</USER_REQUEST>")
+                // The log wraps what the user typed in a request tag, followed by metadata the IDE added.
+                let stripped = text.strip_prefix("<USER_REQUEST>").map(|rest| {
+                    rest.split("</USER_REQUEST>")
                         .next()
                         .unwrap_or(rest)
                         .trim()
-                        .to_owned(),
-                    None => text,
-                };
+                        .to_owned()
+                });
+                let text = stripped.unwrap_or(text);
                 normalize::user(normalize::Content {
                     text,
                     images: Vec::new(),
@@ -266,11 +284,12 @@ impl LogReader {
                 .into_iter()
                 .find_map(json::string);
                 bodies.extend(text.as_deref().and_then(normalize::assistant));
-                let step = record["step_index"].as_i64().unwrap_or(offset as i64);
+                let step = record["step_index"]
+                    .as_i64()
+                    .unwrap_or_else(|| i64::try_from(offset).expect("file offset fits in i64"));
                 let calls = record["tool_calls"]
                     .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 for (index, call) in calls.iter().enumerate() {
                     let id = format!("step{step}_{index}");
                     self.pending.push_back(id.clone());
@@ -283,7 +302,7 @@ impl LogReader {
                 bodies
             }
             "CHECKPOINT" | "SYSTEM_MESSAGE" | "CONVERSATION_HISTORY" | "" => Vec::new(),
-            // Any other step with output while a call waits is that call's result
+            // Any other step with output while a call waits is that call's result.
             _ => match (json::string(&record["content"]), self.pending.is_empty()) {
                 (Some(text), false) => {
                     let call = self.pending.pop_front().expect("a call is waiting");
@@ -307,7 +326,7 @@ impl LogReader {
     }
 }
 
-// Records give their time as RFC 3339 text or as epoch milliseconds or seconds
+// Records give their time as RFC 3339 text or as epoch milliseconds or seconds.
 fn record_time(record: &Value) -> Option<String> {
     let value = if record["created_at"].is_null() {
         &record["metadata"]["createdAt"]
@@ -317,13 +336,30 @@ fn record_time(record: &Value) -> Option<String> {
     match value {
         Value::String(text) => time::normalize(text),
         Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                let millis = if integer.unsigned_abs() >= 100_000_000_000 {
+                    integer
+                } else {
+                    integer.checked_mul(1000)?
+                };
+                return time::from_unix_millis(millis);
+            }
             let number = number.as_f64()?;
             let millis = if number.abs() >= 1e11 {
                 number
             } else {
                 number * 1000.0
             };
-            time::from_unix_millis(millis as i64)
+            let bound = 2.0_f64.powi(63);
+            if !millis.is_finite() || !(-bound..bound).contains(&millis) {
+                return None;
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "Bounded finite epoch milliseconds fit in i64."
+            )]
+            let millis = millis as i64;
+            time::from_unix_millis(millis)
         }
         _ => None,
     }

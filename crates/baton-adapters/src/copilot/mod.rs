@@ -3,4 +3,4 @@ mod parser;
 mod workspace;
 mod writer;
 
-pub use adapter::CopilotAdapter;
+pub use self::adapter::CopilotAdapter;

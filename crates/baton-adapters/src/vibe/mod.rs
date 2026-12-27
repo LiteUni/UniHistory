@@ -3,4 +3,4 @@ mod fingerprint;
 mod parser;
 mod writer;
 
-pub use adapter::VibeAdapter;
+pub use self::adapter::VibeAdapter;

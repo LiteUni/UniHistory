@@ -25,7 +25,7 @@ enum Command {
         /// Only this agent.
         #[arg(long)]
         agent: Option<Agent>,
-        /// A session file, a RikkaHub backup, or an agent home to scan instead of the default one
+        /// A session file, a RikkaHub backup, or an agent home to scan instead of the default one.
         #[arg(long)]
         path: Option<PathBuf>,
     },
@@ -40,11 +40,19 @@ enum Command {
     },
     /// Print the active history of a session.
     Show {
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
         /// Session id, a unique prefix of it, or agent:native_id.
         id: String,
     },
     /// Write a session as a new native session and print its native id.
     Export {
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
         /// Session id, a unique prefix of it, or agent:native_id.
         id: String,
         #[arg(long)]
@@ -52,7 +60,7 @@ enum Command {
         /// Provider to register in Paseo.
         #[arg(long)]
         provider: Option<Agent>,
-        /// RikkaHub backup to add the session to, created when it does not exist
+        /// RikkaHub backup to add the session to, created when it does not exist.
         #[arg(long)]
         backup: Option<PathBuf>,
         /// Project directory of the native session, the session's own by default.
@@ -61,6 +69,10 @@ enum Command {
     },
     /// Export a session, then open it in the agent.
     Resume {
+        #[expect(
+            clippy::doc_markdown,
+            reason = "clap renders doc comments literally in --help"
+        )]
         /// Session id, a unique prefix of it, or agent:native_id.
         id: String,
         #[arg(long = "in", value_name = "AGENT")]
@@ -77,7 +89,7 @@ enum Command {
         /// Agent to materialize into; may be repeated.
         #[arg(long = "in", value_name = "AGENT", required = true)]
         agents: Vec<Agent>,
-        /// RikkaHub backup to add the sessions to, created when it does not exist
+        /// RikkaHub backup to add the sessions to, created when it does not exist.
         #[arg(long)]
         backup: Option<PathBuf>,
     },
@@ -87,7 +99,7 @@ enum Command {
 
 impl Cli {
     pub(crate) fn run(self) -> Result<()> {
-        // Opening fails on the old layout that migrating converts
+        // Opening fails on the old layout that migrating converts.
         if matches!(self.command, Command::Migrate) {
             return migrate::run();
         }
@@ -95,21 +107,14 @@ impl Cli {
         match self.command {
             Command::Import { agent, path } => import::run(&mut baton, agent, path.as_deref()),
             Command::List { cwd, agent } => list::run(&baton, cwd.as_deref(), agent),
-            Command::Show { id } => show::run(&mut baton, &id),
+            Command::Show { id } => show::run(&baton, &id),
             Command::Export {
                 id,
                 to,
                 provider,
                 backup,
                 cwd,
-            } => export::run(
-                &mut baton,
-                &id,
-                to,
-                provider,
-                backup.as_deref(),
-                cwd.as_deref(),
-            ),
+            } => export::run(&baton, &id, to, provider, backup.as_deref(), cwd.as_deref()),
             Command::Resume {
                 id,
                 agent,

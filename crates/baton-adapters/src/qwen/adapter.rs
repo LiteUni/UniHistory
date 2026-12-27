@@ -13,17 +13,23 @@ use crate::support::{files, identifiers, program};
 /// Chats of [Qwen Code](https://github.com/QwenLM/qwen-code): `projects/<dashed project path>/chats/<session uuid>.jsonl` under its runtime directory.
 ///
 /// Records form a tree through `parentUuid`, read along the branch that ends at the last record; a rewind starts a new branch.
+#[derive(Debug)]
 pub struct QwenAdapter {
     root: PathBuf,
 }
 
 impl QwenAdapter {
     /// An adapter for the Qwen Code runtime directory `root`.
-    pub fn new(root: PathBuf) -> QwenAdapter {
-        QwenAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The runtime directory: `QWEN_RUNTIME_DIR`, or else `QWEN_HOME`, or else `~/.qwen`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if neither environment variable is set and the home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         if let Some(root) =
             files::env_dir("QWEN_RUNTIME_DIR").or_else(|| files::env_dir("QWEN_HOME"))
@@ -33,7 +39,7 @@ impl QwenAdapter {
         Ok(files::home()?.join(".qwen"))
     }
 
-    // Qwen names a project directory after its dashed path, lowercased on Windows
+    // Qwen names a project directory after its dashed path, lowercased on Windows.
     fn bucket(cwd: &str) -> String {
         if cfg!(windows) {
             files::dashed(&cwd.to_lowercase())
@@ -75,14 +81,14 @@ impl Source for QwenAdapter {
 }
 
 impl Adapter for QwenAdapter {
-    // Qwen resumes a chat only in the directory its first record names, and only by a version 4 UUID
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    // Qwen resumes a chat only in the directory its first record names, and only by a version 4 UUID.
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = identifiers::session_v4(export.seed).to_string();
         let cwd = export.cwd.to_string_lossy();
         let path = self
             .root
             .join("projects")
-            .join(QwenAdapter::bucket(&cwd))
+            .join(Self::bucket(&cwd))
             .join("chats")
             .join(format!("{id}.jsonl"));
         let mut writer = RecordWriter::new(blobs, &id, &cwd);

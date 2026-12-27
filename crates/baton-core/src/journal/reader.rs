@@ -13,6 +13,7 @@ use crate::{Cursor, NativeRead, Progress};
 const HASH_VERSION: &str = "v1:";
 
 /// One complete line of a JSON Lines file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JsonLine<'a> {
     /// Byte offset where the line starts.
     pub start: usize,
@@ -23,6 +24,7 @@ pub struct JsonLine<'a> {
 }
 
 /// Whether `path` is a zstd compressed file, which is always read in full.
+#[must_use]
 pub fn is_compressed(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "zst" || extension == "zstd")
@@ -46,6 +48,10 @@ pub fn lines(bytes: &[u8]) -> impl Iterator<Item = JsonLine<'_>> {
 /// Reads a native session file with parsers made by `make_parser`.
 ///
 /// When `cursor` refers to the same file, the file only grew since, and every new entry continues the branch the cursor ended on, only the new lines are parsed and the result is marked as continued. Otherwise the whole file is parsed and the active branch, the ancestry of the last entry, is returned. `make_parser` receives the native id of the entry an incremental read continues.
+///
+/// # Errors
+///
+/// Returns an error if reading, decompressing, or parsing the file fails.
 pub fn read<P: Parser>(
     path: &Path,
     cursor: Option<&Cursor>,
@@ -74,7 +80,7 @@ fn read_tail<P: Parser>(
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix = (&mut file).take(progress.offset);
     let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 32 * 1024];
+    let mut buffer = vec![0_u8; 32 * 1024];
     loop {
         let count = prefix.read(&mut buffer)?;
         if count == 0 {
@@ -86,6 +92,10 @@ fn read_tail<P: Parser>(
         return Ok(None);
     }
     let mut bytes = Vec::new();
+    #[expect(
+        clippy::verbose_file_reads,
+        reason = "reads the unread tail after hashing the prefix on the same file handle"
+    )]
     file.read_to_end(&mut bytes)?;
     if bytes.is_empty() {
         return Ok(None);
@@ -98,7 +108,8 @@ fn read_tail<P: Parser>(
         let Ok(value) = serde_json::from_slice(line.bytes) else {
             continue;
         };
-        match parser.line(progress.offset + line.start as u64, value)? {
+        let start = u64::try_from(line.start).context("line offset exceeds u64")?;
+        match parser.line(progress.offset + start, value)? {
             Line::Node(node) => {
                 let continues =
                     node.parent == leaf && node.anchor.is_none_or(|anchor| anchor == node.id);
@@ -113,12 +124,13 @@ fn read_tail<P: Parser>(
         }
     }
     hasher.update(&bytes[..end]);
+    let end = u64::try_from(end).context("tail length exceeds u64")?;
     Ok(Some(NativeRead {
         info: parser.finish(),
         drafts,
         continued: true,
         progress: Progress {
-            offset: progress.offset + end as u64,
+            offset: progress.offset + end,
             tail_hash: prefix_hash(&hasher),
             leaf,
         },
@@ -137,7 +149,7 @@ fn read_full<P: Parser>(path: &Path, mut parser: P) -> Result<NativeRead> {
         Box::new(BufReader::new(file))
     };
     let mut tree = Tree::default();
-    let mut end = 0u64;
+    let mut end = 0_u64;
     let mut hasher = Sha256::new();
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line)? != 0 {
@@ -145,7 +157,7 @@ fn read_full<P: Parser>(path: &Path, mut parser: P) -> Result<NativeRead> {
             break;
         }
         let start = end;
-        end += line.len() as u64;
+        end += u64::try_from(line.len()).context("line length exceeds u64")?;
         hasher.update(&line);
         let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
         if let Ok(value) = serde_json::from_slice(bytes)
@@ -179,12 +191,14 @@ fn prefix_hash(hasher: &Sha256) -> String {
 mod tests {
     use std::fs;
     use std::io::Write;
+    use std::path::Path;
 
+    use anyhow::Result;
     use serde_json::{Value, json};
 
-    use super::*;
-    use crate::journal::Node;
-    use crate::{Assistant, Body, Draft, Info, Stamp};
+    use super::read;
+    use crate::journal::{Line, Node, Parser};
+    use crate::{Assistant, Body, Cursor, Draft, Info, NativeRead, Progress, Stamp};
 
     struct Echo;
 
@@ -253,7 +267,11 @@ mod tests {
             json!({"id": "compact", "parent": "c", "anchor": "b"}),
             json!({"id": "d", "parent": "compact"}),
         ];
-        let text: String = records.iter().map(|record| format!("{record}\n")).collect();
+        let text = records.iter().fold(String::new(), |mut out, record| {
+            use std::fmt::Write;
+            writeln!(out, "{record}").unwrap();
+            out
+        });
         fs::write(&path, format!("{text}not json\n{{\"id\":\"partial\"")).unwrap();
         let read = read(&path, None, |_| Echo).unwrap();
         assert!(
@@ -359,7 +377,7 @@ mod tests {
         })
         .unwrap();
         assert!(partial.continued);
-        assert!(partial.drafts.is_empty());
+        assert_eq!(partial.drafts, []);
         assert_eq!(partial.progress.offset, first.progress.offset);
         file.write_all(b"\n").unwrap();
         let complete = read(&path, Some(&cursor(&path, partial.progress)), |_| Echo).unwrap();

@@ -146,7 +146,7 @@ impl<'a> EventParser<'a> {
 }
 
 fn parts(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 fn checkpoint(content: &Value) -> Option<String> {
@@ -165,28 +165,28 @@ fn checkpoint(content: &Value) -> Option<String> {
 }
 
 impl Parser for EventParser<'_> {
-    fn line(&mut self, _offset: u64, event: Value) -> Result<Line> {
-        if event["type"] == "session" {
-            self.info.cwd = json::string(&event["cwd"]);
+    fn line(&mut self, _offset: u64, value: Value) -> Result<Line> {
+        if value["type"] == "session" {
+            self.info.cwd = json::string(&value["cwd"]);
             self.info.created = Some(json::timestamp_from_millis(
-                &event["createdAt"],
+                &value["createdAt"],
                 &time::now(),
             ));
             return Ok(Line::Skip);
         }
-        let Some(seq) = event["seq"].as_u64() else {
+        let Some(seq) = value["seq"].as_u64() else {
             return Ok(Line::Skip);
         };
-        let native_entry_id = match event["type"].as_str() {
-            Some("user/message") => json::string(&event["data"]["id"]),
+        let native_entry_id = match value["type"].as_str() {
+            Some("user/message") => json::string(&value["data"]["id"]),
             Some("assistant/message" | "tool/result") => {
-                json::string(&event["data"]["message"]["id"])
+                json::string(&value["data"]["message"]["id"])
             }
             _ => None,
         };
-        let timestamp = json::timestamp_from_millis(&event["time"], &time::now());
+        let timestamp = json::timestamp_from_millis(&value["time"], &time::now());
         let drafts = self
-            .bodies(&event)?
+            .bodies(&value)?
             .into_iter()
             .map(|body| Draft {
                 timestamp: timestamp.clone(),

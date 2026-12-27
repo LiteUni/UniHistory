@@ -11,30 +11,26 @@ use serde_json::{Value, json};
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// Reads the entries of a pi or Oh My Pi journal
+// Reads the entries of a pi or Oh My Pi journal.
 pub(super) struct JournalParser<'a> {
     blobs: &'a Blobs,
     blob_dir: Option<PathBuf>,
-    // Version 1 journals have no ids, so their entries chain onto the previous one
+    // Version 1 journals have no ids, so their entries chain onto the previous one.
     last: Option<String>,
     info: Info,
     slot_title: Option<String>,
     title: Option<String>,
 }
 
-// What one entry adds to the conversation
+// What one entry adds to the conversation.
 struct Entry {
     bodies: Vec<Body>,
     anchor: Option<String>,
 }
 
 impl<'a> JournalParser<'a> {
-    pub(super) fn new(
-        blobs: &'a Blobs,
-        blob_dir: Option<PathBuf>,
-        leaf: Option<&str>,
-    ) -> JournalParser<'a> {
-        JournalParser {
+    pub(super) fn new(blobs: &'a Blobs, blob_dir: Option<PathBuf>, leaf: Option<&str>) -> Self {
+        Self {
             blobs,
             blob_dir,
             last: leaf.map(String::from),
@@ -48,7 +44,7 @@ impl<'a> JournalParser<'a> {
         let bodies = match value["type"].as_str().unwrap_or_default() {
             "message" => self.message(&value["message"])?,
             "compaction" => {
-                // Pi keeps the entries from firstKeptEntryId on, so the summary has to come before them
+                // Pi keeps the entries from firstKeptEntryId on, so the summary has to come before them.
                 let anchor = json::string(&value["firstKeptEntryId"]).filter(|anchor| anchor != id);
                 let summary = json::string(&value["summary"]);
                 let bodies = summary
@@ -65,22 +61,26 @@ impl<'a> JournalParser<'a> {
                 "custom_type": value["customType"],
                 "text": content_text(&value["content"]),
             })),
-            "model_change" => match value["model"].as_str() {
-                Some(model) => meta(json!({"type": "model", "model": model})),
-                None => meta(
-                    json!({"type": "model", "provider": value["provider"], "model": value["modelId"]}),
-                ),
-            },
+            "model_change" => value["model"].as_str().map_or_else(
+                || {
+                    meta(json!({
+                        "type": "model",
+                        "provider": value["provider"],
+                        "model": value["modelId"],
+                    }))
+                },
+                |model| meta(json!({"type": "model", "model": model})),
+            ),
             "thinking_level_change" => {
                 meta(json!({"type": "thinking_level", "level": value["thinkingLevel"]}))
             }
             "reset_boundary" => meta(json!({"type": "reset"})),
             "session_info" => {
-                self.title = json::string(&value["name"]).or(self.title.take());
+                self.title = json::string(&value["name"]).or_else(|| self.title.take());
                 Vec::new()
             }
             "title_change" => {
-                self.title = json::string(&value["title"]).or(self.title.take());
+                self.title = json::string(&value["title"]).or_else(|| self.title.take());
                 Vec::new()
             }
             _ => Vec::new(),
@@ -98,7 +98,7 @@ impl<'a> JournalParser<'a> {
                 .into_iter()
                 .collect(),
             "assistant" => {
-                let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+                let blocks = content.as_array().map_or(&[][..], Vec::as_slice);
                 let mut bodies = Vec::new();
                 for block in blocks {
                     bodies.extend(assistant_block(block)?);
@@ -117,7 +117,7 @@ impl<'a> JournalParser<'a> {
             "bashExecution" => meta(
                 json!({"type": "bash", "command": message["command"], "output": message["output"]}),
             ),
-            // System messages hold pi's own prompt, which every agent rebuilds itself
+            // System messages hold pi's own prompt, which every agent rebuilds itself.
             "system" => Vec::new(),
             role => meta(json!({"type": role, "text": content_text(content)})),
         };
@@ -149,17 +149,24 @@ impl<'a> JournalParser<'a> {
         let (Some(data), Some(mime)) = (block["data"].as_str(), block["mimeType"].as_str()) else {
             return Ok(None);
         };
-        let bytes = match data.strip_prefix("blob:sha256:") {
-            Some(digest) => self
-                .blob_dir
-                .as_ref()
-                .and_then(|blob_dir| fs::read(blob_dir.join(digest)).ok()),
-            None => images::decode(data),
-        };
-        match bytes {
-            Some(bytes) => images::store(self.blobs, mime, &bytes).map(Some),
-            None => Ok(None),
-        }
+        let bytes = data.strip_prefix("blob:sha256:").map_or_else(
+            || images::decode(data),
+            |digest| {
+                // Reject path separators or traversal components in untrusted journal entries.
+                let is_hex =
+                    !digest.is_empty() && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
+                if !is_hex {
+                    return None;
+                }
+                self.blob_dir
+                    .as_ref()
+                    .and_then(|blob_dir| fs::read(blob_dir.join(digest)).ok())
+            },
+        );
+        bytes.map_or_else(
+            || Ok(None),
+            |bytes| images::store(self.blobs, mime, &bytes).map(Some),
+        )
     }
 }
 
@@ -201,7 +208,7 @@ impl Parser for JournalParser<'_> {
         }))
     }
 
-    // The title slot is what Oh My Pi shows, so it wins over title entries
+    // The title slot is what Oh My Pi shows, so it wins over title entries.
     fn finish(self) -> Info {
         Info {
             title: self.slot_title.or(self.title),

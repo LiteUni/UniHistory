@@ -1,10 +1,10 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 const TIME_BITS: u64 = (1 << 48) - 1;
 const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-// OpenCode sorts messages and parts by id, whose first 48 bits count milliseconds times 4096
+// OpenCode sorts messages and parts by id, whose first 48 bits count milliseconds times 4096.
 #[derive(Default)]
 pub(super) struct AscendingIds {
     last: u64,
@@ -12,20 +12,21 @@ pub(super) struct AscendingIds {
 
 impl AscendingIds {
     pub(super) fn next(&mut self, prefix: &str, millis: i64) -> String {
-        let value = ((millis.max(0) as u64).wrapping_mul(0x1000) & TIME_BITS).max(self.last + 1);
+        let value =
+            (millis.max(0).cast_unsigned().wrapping_mul(0x1000) & TIME_BITS).max(self.last + 1);
         self.last = value;
         format!("{prefix}_{value:012x}{}", random(14))
     }
 }
 
-// Session ids count down so that the newest session sorts first
+// Session ids count down so that the newest session sorts first.
 pub(super) fn session_id(seed: Option<Uuid>, created_millis: i64) -> String {
     let millis = if seed.is_some() {
         created_millis
     } else {
-        Utc::now().timestamp_millis()
+        Timestamp::now().as_millisecond()
     };
-    let value = !(millis as u64).wrapping_mul(0x1000) & TIME_BITS;
+    let value = !millis.cast_unsigned().wrapping_mul(0x1000) & TIME_BITS;
     let uuid = seed.unwrap_or_else(Uuid::new_v4);
     format!("ses_{value:012x}{}", encode(&uuid, 14))
 }

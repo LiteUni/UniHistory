@@ -8,12 +8,12 @@ const FORMAT_VERSION: u32 = 1;
 /// One event in a compressed session segment.
 ///
 /// Events form a tree through `parent`, and the active branch ends at the newest leaf. An id hashes the body together with the parent id, so equal content with equal history always gets the same id, whichever agent it was imported from.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     /// The version of the event format.
     #[serde(rename = "v")]
     pub version: u32,
-    /// SHA-256 of the canonical JSON of `kind`, `payload` and `parent`.
+    /// SHA-256 of the canonical JSON of `kind`, `payload`, and `parent`.
     pub id: String,
     /// The id of the previous event, or `None` for the first one.
     pub parent: Option<String>,
@@ -28,7 +28,7 @@ pub struct Event {
 }
 
 /// The native session an event was imported from.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     /// The agent of the native session.
     pub agent: Agent,
@@ -40,7 +40,7 @@ pub struct Origin {
 }
 
 /// An event read from a native session, before it is placed in a chain and given an id.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     /// When the event happened, as an RFC 3339 timestamp in UTC.
     pub timestamp: String,
@@ -75,11 +75,11 @@ impl Event {
         mut parent: Option<String>,
         agent: Agent,
         native_id: &str,
-    ) -> Vec<Event> {
+    ) -> Vec<Self> {
         let mut events = Vec::new();
         for draft in drafts {
-            let id = Event::id_for(parent.as_deref(), &draft.body);
-            events.push(Event {
+            let id = Self::id_for(parent.as_deref(), &draft.body);
+            events.push(Self {
                 version: FORMAT_VERSION,
                 parent: parent.replace(id.clone()),
                 id,
@@ -98,8 +98,10 @@ impl Event {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::User;
+    use serde_json::Value;
+
+    use super::{Draft, Event};
+    use crate::{Agent, Body, User};
 
     fn user(text: &str) -> Draft {
         Draft {

@@ -50,7 +50,7 @@ impl<'a> ToolOrder<'a> {
             Placement::InPlace { message, part }
         } else {
             self.pending.clear();
-            Placement::Synthetic(call.map(|(call, _, _)| call))
+            Placement::Synthetic(call.map(|(call, ..)| call))
         }
     }
 }

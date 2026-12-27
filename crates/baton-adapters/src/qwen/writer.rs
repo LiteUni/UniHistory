@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images, json};
 
-// The Qwen Code version written into records; Qwen does not check it
+// The Qwen Code version written into records; Qwen does not check it.
 const VERSION: &str = "0.22.1";
 
-// Builds a Qwen Code chat as one linear chain of records
+// Builds a Qwen Code chat as one linear chain of records.
 pub(super) struct RecordWriter<'a> {
     blobs: &'a Blobs,
     session: &'a str,
@@ -20,8 +20,8 @@ pub(super) struct RecordWriter<'a> {
 }
 
 impl<'a> RecordWriter<'a> {
-    pub(super) fn new(blobs: &'a Blobs, session: &'a str, cwd: &'a str) -> RecordWriter<'a> {
-        RecordWriter {
+    pub(super) const fn new(blobs: &'a Blobs, session: &'a str, cwd: &'a str) -> Self {
+        Self {
             blobs,
             session,
             cwd,
@@ -48,7 +48,7 @@ impl<'a> RecordWriter<'a> {
                     for event in &run {
                         match &event.body {
                             Body::Assistant(assistant) => {
-                                parts.push(json!({"text": assistant.text}))
+                                parts.push(json!({"text": assistant.text}));
                             }
                             Body::ToolCall(call) => {
                                 names.insert(&call.call_id, &call.name);
@@ -72,7 +72,7 @@ impl<'a> RecordWriter<'a> {
                     };
                     let mut response =
                         json!({"id": result.call_id, "name": name, "response": {key: result.text}});
-                    // Images go inside the response, where Qwen hands them to the model
+                    // Images go inside the response, where Qwen hands them to the model.
                     if !result.images.is_empty() {
                         response["parts"] = json!(self.inline(&result.images)?);
                     }
@@ -82,7 +82,7 @@ impl<'a> RecordWriter<'a> {
                     });
                     self.push(&event.timestamp, "tool_result", "tool_result", record);
                 }
-                // Qwen resumes a compressed chat from this history, with the reply it gives itself to a summary
+                // Qwen resumes a compressed chat from this history, with the reply it gives itself to a summary.
                 Unit::Compaction(event, summary) => {
                     let history = [
                         json!({"role": "user", "parts": [{"text": summary}]}),
@@ -99,7 +99,7 @@ impl<'a> RecordWriter<'a> {
         Ok(())
     }
 
-    // Written last, where Qwen looks for titles and continues the chain
+    // Written last, where Qwen looks for titles and continues the chain.
     pub(super) fn push_title(&mut self, timestamp: &str, title: &str) {
         let record = json!({"subtype": "custom_title", "systemPayload": {"customTitle": title, "titleSource": "manual"}});
         self.push(timestamp, "system", "system", record);
@@ -130,8 +130,11 @@ impl<'a> RecordWriter<'a> {
             "cwd": self.cwd,
             "version": VERSION,
         });
-        for (key, value) in fields.as_object().expect("record fields are objects") {
-            record[key] = value.clone();
+        let Value::Object(map) = fields else {
+            unreachable!("record fields are objects");
+        };
+        for (key, value) in map {
+            record[key] = value;
         }
         json::push_line(&mut self.out, &record);
         self.parent = Some(uuid);

@@ -7,7 +7,7 @@ use baton_core::{Adapter, Agent, Baton, Direction, Exported, SessionMeta};
 use super::import;
 use crate::resolve;
 
-// RikkaHub keeps its conversations on the phone, so baton writes them into a backup exported from the app
+// RikkaHub keeps its conversations on the phone, so baton writes them into a backup exported from the app.
 pub(crate) fn adapter(agent: Agent, backup: Option<&Path>) -> Result<Box<dyn Adapter>> {
     match (agent, backup) {
         (Agent::Rikkahub, Some(backup)) => {
@@ -31,7 +31,7 @@ fn paseo_provider(agent: Agent, provider: Option<Agent>) -> Result<Option<Agent>
     }
 }
 
-// The Paseo provider and the adapter writing the export, checked before resolving the session, which may import it
+// The Paseo provider and the adapter writing the export, checked before resolving the session, which may import it.
 pub(crate) fn destination(
     agent: Agent,
     provider: Option<Agent>,
@@ -43,7 +43,7 @@ pub(crate) fn destination(
     Ok((provider, adapter))
 }
 
-// Links the session to the Paseo agent of its exported provider session, registering one when Paseo has none, and returns the agent id
+// Links the session to the Paseo agent of its exported provider session, registering one when Paseo has none, and returns the agent id.
 pub(crate) fn register(
     baton: &Baton,
     paseo: &Paseo,
@@ -54,21 +54,20 @@ pub(crate) fn register(
 ) -> Result<String> {
     let handle = Paseo::handle(provider, &exported.native);
     let created;
-    let (registration, direction) = match registrations
+    let (registration, direction) = if let Some(registration) = registrations
         .iter()
         .find(|registration| registration.provider == provider && registration.handle == handle)
     {
-        Some(registration) => (registration, Direction::Import),
-        None => {
-            let id = paseo.register(
-                provider,
-                &exported.native,
-                &exported.cwd,
-                session.title.as_deref(),
-            )?;
-            created = paseo.record(&id)?;
-            (&created, Direction::Export)
-        }
+        (registration, Direction::Import)
+    } else {
+        let id = paseo.register(
+            provider,
+            &exported.native,
+            &exported.cwd,
+            session.title.as_deref(),
+        )?;
+        created = paseo.record(&id)?;
+        (&created, Direction::Export)
     };
     import::link_registration(
         baton,
@@ -84,7 +83,7 @@ pub(crate) fn register(
 }
 
 pub(crate) fn run(
-    baton: &mut Baton,
+    baton: &Baton,
     query: &str,
     agent: Agent,
     provider: Option<Agent>,

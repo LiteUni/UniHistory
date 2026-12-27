@@ -1,10 +1,10 @@
 use crate::support::files;
 
-// Claude Code names a project directory after its dashed path, and shortens long names with a hash
+// Claude Code names a project directory after its dashed path, and shortens long names with a hash.
 pub(super) fn from_cwd(cwd: &str) -> String {
     let mut key = files::dashed(cwd);
     if key.len() > 200 {
-        let hash = cwd.encode_utf16().fold(0i32, |hash, unit| {
+        let hash = cwd.encode_utf16().fold(0_i32, |hash, unit| {
             hash.wrapping_mul(31).wrapping_add(i32::from(unit))
         });
         key.truncate(200);

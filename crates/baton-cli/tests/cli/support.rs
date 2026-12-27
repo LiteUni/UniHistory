@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -10,8 +11,8 @@ pub(crate) struct Home {
 }
 
 impl Home {
-    pub(crate) fn new() -> Home {
-        let home = Home {
+    pub(crate) fn new() -> Self {
+        let home = Self {
             dir: tempfile::tempdir().unwrap(),
         };
         fs::create_dir_all(home.project()).unwrap();
@@ -55,7 +56,7 @@ impl Home {
         &self,
         args: &[&str],
         variables: &[(&str, &std::ffi::OsStr)],
-    ) -> std::process::Output {
+    ) -> Output {
         let inherited = std::env::var_os("PATH").unwrap();
         let path = std::env::join_paths(
             std::iter::once(self.path("bin")).chain(std::env::split_paths(&inherited)),
@@ -109,7 +110,7 @@ impl Home {
         self.path(".pi/agent/sessions/--work--/2026-01-01T00-00-00-000Z_pi-1.jsonl")
     }
 
-    // Exports into the project directory, where baton runs, and returns the native id
+    // Exports into the project directory, where baton runs, and returns the native id.
     pub(crate) fn export(&self, session: &str, agent: &str) -> String {
         self.baton(&["export", session, "--to", agent, "--cwd", "."])
             .trim()
@@ -177,7 +178,7 @@ impl Home {
         use std::os::unix::fs::PermissionsExt;
 
         let script = if running {
-            r##"#!/bin/sh
+            r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/paseo.log"
 case "$1" in
   ls) echo '[]' ;;
@@ -196,7 +197,7 @@ case "$1" in
     rm "$HOME/.paseo/agents/work/$2.json"
     ;;
 esac
-"##
+"#
         } else {
             "#!/bin/sh\nexit 1\n"
         };
@@ -228,7 +229,51 @@ esac
 }
 
 pub(crate) fn jsonl(records: &[Value]) -> String {
-    records.iter().map(|record| format!("{record}\n")).collect()
+    let mut output = String::new();
+    for record in records {
+        writeln!(output, "{record}").unwrap();
+    }
+    output
+}
+
+pub(crate) fn header(cwd: &str) -> Value {
+    json!({"type": "session", "version": 3, "id": "pi-1", "timestamp": "2026-01-01T00:00:00.000Z", "cwd": cwd})
+}
+
+pub(crate) fn entry(id: &str, parent: Option<&str>, second: u32, message: &Value) -> Value {
+    json!({"type": "message", "id": id, "parentId": parent, "timestamp": format!("2026-01-01T00:00:{second:02}.000Z"), "message": message})
+}
+
+pub(crate) fn ask(id: &str, parent: Option<&str>, second: u32, text: &str) -> Value {
+    entry(
+        id,
+        parent,
+        second,
+        &json!({"role": "user", "content": text}),
+    )
+}
+
+pub(crate) fn write_pi(home: &Home, records: &[Value]) {
+    fs::create_dir_all(home.pi_file().parent().unwrap()).unwrap();
+    fs::write(home.pi_file(), jsonl(records)).unwrap();
+}
+
+pub(crate) fn git_project(path: &Path, remote: &str) {
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", remote][..],
+    ] {
+        let mut command = Command::new("git");
+        command.args(args).current_dir(path);
+        isolate_git(&mut command, &path.join(".isolated-gitconfig"));
+        assert!(command.status().unwrap().success(), "git {args:?} failed");
+    }
+}
+
+pub(crate) fn transcript_cwd(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap();
+    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    first["cwd"].as_str().unwrap().to_owned()
 }
 
 pub(crate) fn append(path: &Path, records: &[Value]) {

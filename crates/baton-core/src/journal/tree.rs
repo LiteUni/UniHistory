@@ -24,7 +24,7 @@ impl Tree {
         self.nodes.push(node);
     }
 
-    // Drafts along the ancestry of the last node, with anchored drafts moved before their anchor
+    // Drafts along the ancestry of the last node, with anchored drafts moved before their anchor.
     pub(super) fn active_path(mut self) -> ActivePath {
         let Some(last) = self.nodes.len().checked_sub(1) else {
             return ActivePath {

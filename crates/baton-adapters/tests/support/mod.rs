@@ -1,10 +1,13 @@
-#![allow(dead_code)]
+//! Shared helpers for adapter integration tests.
 
-use std::fs;
+use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
+use std::{env, fs};
 
+use anyhow::Result;
 use baton_adapters::PiAdapter;
 use baton_core::{
     Agent, Assistant, Blobs, Body, Compaction, Draft, Image, NativeRead, NativeSession, Source,
@@ -12,19 +15,21 @@ use baton_core::{
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-pub fn only(adapter: &dyn Source, path: Option<&Path>) -> NativeSession {
+pub(crate) fn only(adapter: &dyn Source, path: Option<&Path>) -> NativeSession {
     let mut natives = adapter.discover(path).unwrap();
     assert_eq!(natives.len(), 1, "expected exactly one session");
     natives.remove(0)
 }
 
-pub fn read_session(adapter: &dyn Source, blobs: &Blobs) -> anyhow::Result<NativeRead> {
+pub(crate) fn read_session(adapter: &dyn Source, blobs: &Blobs) -> Result<NativeRead> {
     adapter.read(&only(adapter, None), None, blobs)
 }
 
-pub fn run_in_child(test: &str, shell: Option<&str>, configure: impl FnOnce(&mut Command)) {
-    let exe = std::env::current_exe().unwrap();
+pub(crate) fn run_in_child(test: &str, shell: Option<&str>, configure: impl FnOnce(&mut Command)) {
+    let exe = env::current_exe().unwrap();
     let mut command = if let Some(shell) = shell {
         let mut command = Command::new("sh");
         command
@@ -47,7 +52,7 @@ pub fn run_in_child(test: &str, shell: Option<&str>, configure: impl FnOnce(&mut
     );
 }
 
-pub fn ids(bodies: &[Body]) -> std::collections::HashMap<&str, &str> {
+pub(crate) fn ids(bodies: &[Body]) -> HashMap<&str, &str> {
     bodies
         .iter()
         .filter_map(|body| match body {
@@ -58,14 +63,14 @@ pub fn ids(bodies: &[Body]) -> std::collections::HashMap<&str, &str> {
         .collect()
 }
 
-pub fn portable(id: &str) -> bool {
+pub(crate) fn portable(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-pub fn pi_session(root: &Path, messages: &[Value]) -> PiAdapter {
+pub(crate) fn pi_session(root: &Path, messages: &[Value]) -> PiAdapter {
     const CREATED: &str = "2026-01-01T00:00:00.000Z";
     let mut records = vec![
         json!({"type": "session", "version": 3, "id": "pi-session", "timestamp": CREATED, "cwd": "/workspace/demo"}),
@@ -83,25 +88,33 @@ pub fn pi_session(root: &Path, messages: &[Value]) -> PiAdapter {
     PiAdapter::new(Agent::Pi, root.to_path_buf())
 }
 
-pub fn jsonl(records: &[Value]) -> String {
-    records.iter().map(|record| format!("{record}\n")).collect()
+pub(crate) fn jsonl(records: &[Value]) -> String {
+    let mut output = String::new();
+    for record in records {
+        writeln!(output, "{record}").unwrap();
+    }
+    output
 }
 
-pub fn write(path: &Path, text: &str) {
+pub(crate) fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
-// A database at `path` holding `sql`, such as the schema an agent creates
-pub fn database(path: &Path, sql: &str) -> Connection {
+// A database at `path` holding `sql`, such as the schema an agent creates.
+pub(crate) fn database(path: &Path, sql: &str) -> Connection {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let connection = Connection::open(path).unwrap();
     connection.execute_batch(sql).unwrap();
     connection
 }
 
-// A RikkaHub backup as the app exports it: `entries`, then its database with the conversations `fill` inserts
-pub fn rikkahub_backup(path: &Path, fill: impl FnOnce(&Connection), entries: &[(&str, &[u8])]) {
+// A RikkaHub backup as the app exports it: `entries`, then its database with the conversations `fill` inserts.
+pub(crate) fn rikkahub_backup(
+    path: &Path,
+    fill: impl FnOnce(&Connection),
+    entries: &[(&str, &[u8])],
+) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("rikka_hub.db");
@@ -109,9 +122,8 @@ pub fn rikkahub_backup(path: &Path, fill: impl FnOnce(&Connection), entries: &[(
     fill(&connection);
     connection.close().unwrap();
 
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
+    let mut zip = ZipWriter::new(fs::File::create(path).unwrap());
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (name, bytes) in entries {
         zip.start_file(*name, options).unwrap();
         zip.write_all(bytes).unwrap();
@@ -121,9 +133,9 @@ pub fn rikkahub_backup(path: &Path, fill: impl FnOnce(&Connection), entries: &[(
     zip.finish().unwrap();
 }
 
-// Every entry of a ZIP with its bytes, in archive order
-pub fn zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut zip = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+// Every entry of a ZIP with its bytes, in archive order.
+pub(crate) fn zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     (0..zip.len())
         .map(|index| {
             let mut entry = zip.by_index(index).unwrap();
@@ -135,7 +147,7 @@ pub fn zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-pub fn draft(body: Body) -> Draft {
+pub(crate) fn draft(body: Body) -> Draft {
     Draft {
         timestamp: "2026-01-01T00:00:00.000Z".into(),
         native_entry_id: None,
@@ -143,29 +155,29 @@ pub fn draft(body: Body) -> Draft {
     }
 }
 
-pub fn bodies(drafts: &[Draft]) -> Vec<Body> {
+pub(crate) fn bodies(drafts: &[Draft]) -> Vec<Body> {
     drafts.iter().map(|draft| draft.body.clone()).collect()
 }
 
-pub fn user(text: &str, images: Vec<Image>) -> Body {
+pub(crate) fn user(text: &str, images: Vec<Image>) -> Body {
     Body::User(User {
         text: text.into(),
         images,
     })
 }
 
-pub fn assistant(text: &str) -> Body {
+pub(crate) fn assistant(text: &str) -> Body {
     Body::Assistant(Assistant { text: text.into() })
 }
 
-pub fn thinking(text: &str, signature: Option<&str>) -> Body {
+pub(crate) fn thinking(text: &str, signature: Option<&str>) -> Body {
     Body::Thinking(Thinking {
         text: text.into(),
         signature: signature.map(String::from),
     })
 }
 
-pub fn call(id: &str, name: &str, input: Value) -> Body {
+pub(crate) fn call(id: &str, name: &str, input: Value) -> Body {
     Body::ToolCall(ToolCall {
         call_id: id.into(),
         name: name.into(),
@@ -173,7 +185,7 @@ pub fn call(id: &str, name: &str, input: Value) -> Body {
     })
 }
 
-pub fn result(id: &str, text: &str, images: Vec<Image>, is_error: bool) -> Body {
+pub(crate) fn result(id: &str, text: &str, images: Vec<Image>, is_error: bool) -> Body {
     Body::ToolResult(ToolResult {
         call_id: id.into(),
         text: text.into(),
@@ -182,12 +194,12 @@ pub fn result(id: &str, text: &str, images: Vec<Image>, is_error: bool) -> Body 
     })
 }
 
-pub fn compaction(summary: &str) -> Body {
+pub(crate) fn compaction(summary: &str) -> Body {
     Body::Compaction(Compaction {
         summary: summary.into(),
     })
 }
 
-pub fn meta(value: Value) -> Body {
+pub(crate) const fn meta(value: Value) -> Body {
     Body::Meta(value)
 }

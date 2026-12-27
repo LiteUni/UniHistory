@@ -6,7 +6,7 @@ use std::{fs, thread};
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::cache::database;
 use crate::project::{identify, matches};
@@ -63,9 +63,10 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_parent ON events (session, parent);
 ";
 
-/// A rebuildable SQLite index of the data directory in `index.db`, for listing and resolving sessions
+/// A rebuildable SQLite index of the data directory in `index.db`, for listing and resolving sessions.
 ///
 /// [`Baton::open`](crate::Baton::open) brings the index up to date, including sessions a sync tool brought in from elsewhere.
+#[derive(Debug)]
 pub struct Index {
     db: Mutex<Connection>,
     host: String,
@@ -95,6 +96,7 @@ struct Loaded {
 }
 
 /// One session as listed by [`Index::list`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionSummary {
     /// The session id.
     pub id: String,
@@ -127,12 +129,12 @@ pub(crate) struct MaterializationLink {
     pub native_id: String,
     /// Whether the link is an untouched export with a recorded digest, so the native session may be removed once obsolete.
     pub removable: bool,
-    /// The writer version of an export
+    /// The writer version of an export.
     pub writer_version: u32,
 }
 
 impl Index {
-    pub(crate) fn open(cache: &Path, data: &Path, host: &str) -> Result<Index> {
+    pub(crate) fn open(cache: &Path, data: &Path, host: &str) -> Result<Self> {
         let path = cache.join("index.db");
         let version: i64 = {
             let db = Connection::open(&path)?;
@@ -140,7 +142,7 @@ impl Index {
             db.pragma_query_value(None, "user_version", |row| row.get(0))?
         };
         if version != SCHEMA_VERSION {
-            // Dropping old tables would walk every page
+            // Dropping old tables would walk every page.
             Self::remove(cache)?;
         }
         let db = database::open(
@@ -154,7 +156,7 @@ impl Index {
         }
         db.set_prepared_statement_cache_capacity(48);
 
-        Ok(Index {
+        Ok(Self {
             db: Mutex::new(db),
             host: host.to_owned(),
         })
@@ -174,9 +176,13 @@ impl Index {
         Ok(())
     }
 
-    // Indexes new immutable files and rebuilds sessions when indexed files disappear
+    // Indexes new immutable files and rebuilds sessions when indexed files disappear.
     pub(crate) fn refresh(&mut self, store: &Store) -> Result<()> {
-        let transaction = self.db.get_mut().unwrap().transaction()?;
+        let transaction = self
+            .db
+            .get_mut()
+            .expect("index lock is not poisoned")
+            .transaction()?;
         let mut indexed: HashMap<String, HashSet<(String, String)>> = HashMap::new();
         {
             let mut statement = transaction.prepare("SELECT id FROM sessions")?;
@@ -263,11 +269,27 @@ impl Index {
     }
 
     /// The session linked to the native session `native_id` of `agent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn linked_session(&self, agent: Agent, native_id: &str) -> Result<Option<String>> {
         self.find_linked_session(Some(agent), native_id, Some(&self.host))
     }
 
     /// The newest active link to a native session on any host, optionally filtered by agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn linked_session_any_host(
         &self,
         agent: Option<Agent>,
@@ -282,107 +304,164 @@ impl Index {
         native_id: &str,
         host: Option<&str>,
     ) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock().expect("index lock is not poisoned");
         let session = db.prepare_cached(
             "SELECT l.session FROM links l WHERE (?1 IS NULL OR l.agent = ?1) AND l.native_id = ?2 AND (?3 IS NULL OR l.host = ?3) AND NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session)) ORDER BY l.version DESC, l.name DESC, l.session DESC LIMIT 1",
         )?.query_row(
             params![agent.map(Agent::name), native_id, host],
             |row| row.get(0),
         ).optional()?;
+        drop(db);
         Ok(session)
     }
 
     /// Finds an active provider link by file path on any host.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn linked_file(&self, agent: Agent, path: &Path) -> Result<Option<(String, String)>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock().expect("index lock is not poisoned");
         let link = db.prepare_cached(
             "SELECT l.session, l.native_id FROM links l WHERE l.agent = ?1 AND l.path = ?2 AND NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session)) ORDER BY l.version DESC, l.name DESC, l.session DESC LIMIT 1",
         )?.query_row(
             params![agent.name(), path.to_string_lossy()], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
+        drop(db);
         Ok(link)
     }
 
     /// The newest active native link for a session and agent on this host.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn latest_native(&self, session: &str, agent: Agent) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock().expect("index lock is not poisoned");
         let native_id = db.prepare_cached(
             "SELECT l.native_id FROM links l WHERE l.session = ?1 AND l.host = ?2 AND l.agent = ?3 AND NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session)) ORDER BY l.version DESC, l.name DESC LIMIT 1",
         )?.query_row(
             params![session, self.host, agent.name()], |row| row.get(0),
         ).optional()?;
+        drop(db);
         Ok(native_id)
     }
 
     pub(crate) fn registry_links(&self, agent: Agent) -> Result<Vec<(String, String)>> {
-        let db = self.db.lock().unwrap();
-        let mut statement = db.prepare_cached(
-            "SELECT l.session, l.name FROM links l WHERE l.agent = ?1 AND NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session)) ORDER BY l.version DESC, l.name DESC, l.session DESC"
-        )?;
-        let rows = statement.query_map([agent.name()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let links = {
+            let mut statement = db.prepare_cached(
+                "SELECT l.session, l.name FROM links l WHERE l.agent = ?1 AND NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session)) ORDER BY l.version DESC, l.name DESC, l.session DESC",
+            )?;
+            let rows = statement.query_map([agent.name()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        drop(db);
+        Ok(links)
     }
 
     pub(crate) fn materialization_sessions(&self) -> Result<Vec<MaterializationSession>> {
-        let db = self.db.lock().unwrap();
-        let mut statement =
-            db.prepare_cached("SELECT id, leaf, replayable FROM sessions ORDER BY id")?;
-        let rows = statement.query_map([], |row| {
-            Ok(MaterializationSession {
-                id: row.get(0)?,
-                leaf: row.get(1)?,
-                replayable: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let sessions = {
+            let mut statement =
+                db.prepare_cached("SELECT id, leaf, replayable FROM sessions ORDER BY id")?;
+            let rows = statement.query_map([], |row| {
+                Ok(MaterializationSession {
+                    id: row.get(0)?,
+                    leaf: row.get(1)?,
+                    replayable: row.get(2)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        drop(db);
+        Ok(sessions)
     }
 
     pub(crate) fn materialization_links(&self, agent: Agent) -> Result<Vec<MaterializationLink>> {
-        let db = self.db.lock().unwrap();
-        let mut statement = db.prepare_cached(
-            "SELECT l.session, l.native_id, l.removable, l.writer_version FROM links l WHERE l.host = ?1 AND l.agent = ?2 AND NOT l.removed
-             AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))
-             ORDER BY l.session, l.native_id",
-        )?;
-        let rows = statement.query_map(params![self.host, agent.name()], |row| {
-            Ok(MaterializationLink {
-                session: row.get(0)?,
-                native_id: row.get(1)?,
-                removable: row.get(2)?,
-                writer_version: row.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let links = {
+            let mut statement = db.prepare_cached(
+                "SELECT l.session, l.native_id, l.removable, l.writer_version FROM links l WHERE l.host = ?1 AND l.agent = ?2 AND NOT l.removed
+                 AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))
+                 ORDER BY l.session, l.native_id",
+            )?;
+            let rows = statement.query_map(params![self.host, agent.name()], |row| {
+                Ok(MaterializationLink {
+                    session: row.get(0)?,
+                    native_id: row.get(1)?,
+                    removable: row.get(2)?,
+                    writer_version: row.get(3)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        drop(db);
+        Ok(links)
     }
 
     pub(crate) fn sessions_without_project(&self) -> Result<Vec<(String, Option<String>)>> {
-        let db = self.db.lock().unwrap();
-        let mut statement = db.prepare_cached(
-            "SELECT id, cwd FROM sessions WHERE project_path IS NULL ORDER BY id",
-        )?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let sessions = {
+            let mut statement = db.prepare_cached(
+                "SELECT id, cwd FROM sessions WHERE project_path IS NULL ORDER BY id",
+            )?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        drop(db);
+        Ok(sessions)
     }
 
     /// The session linked to the native session of `agent` whose id starts with `prefix`; fails when several sessions match.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails or if multiple sessions match `prefix`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn linked_session_by_prefix(&self, agent: Agent, prefix: &str) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
-        let mut statement = db.prepare_cached(
-            "SELECT DISTINCT l.session FROM links l WHERE l.agent = ?1 AND substr(l.native_id, 1, length(?2)) = ?2 AND NOT l.removed
-             AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))",
-        )?;
-        let rows = statement.query_map(params![agent.name(), prefix], |row| row.get(0))?;
-        let sessions = rows.collect::<rusqlite::Result<Vec<String>>>()?;
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let sessions = {
+            let mut statement = db.prepare_cached(
+                "SELECT DISTINCT l.session FROM links l WHERE l.agent = ?1 AND substr(l.native_id, 1, length(?2)) = ?2 AND NOT l.removed
+                 AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))",
+            )?;
+            let rows = statement.query_map(params![agent.name(), prefix], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        drop(db);
         unique(sessions, &format!("{agent}:{prefix}"))
     }
 
     /// The session whose id is `prefix` or uniquely starts with it; fails when several sessions match.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails or if multiple sessions match `prefix`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn resolve(&self, prefix: &str) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
-        let mut statement =
-            db.prepare_cached("SELECT id FROM sessions WHERE substr(id, 1, length(?1)) = ?1")?;
-        let rows = statement.query_map([prefix], |row| row.get(0))?;
-        let ids = rows.collect::<rusqlite::Result<Vec<String>>>()?;
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let ids = {
+            let mut statement =
+                db.prepare_cached("SELECT id FROM sessions WHERE substr(id, 1, length(?1)) = ?1")?;
+            let rows = statement.query_map([prefix], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        drop(db);
         if ids.iter().any(|id| id == prefix) {
             return Ok(Some(prefix.to_owned()));
         }
@@ -390,65 +469,77 @@ impl Index {
     }
 
     pub(crate) fn title(&self, session: &str) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock().expect("index lock is not poisoned");
         let title = db
             .prepare_cached("SELECT title FROM sessions WHERE id = ?1")?
             .query_row([session], |row| row.get(0))
             .optional()?;
+        drop(db);
         Ok(title.flatten())
     }
 
     /// Sessions from the project directory `cwd` and linked to `agent`, each filter applying only when given, most recently updated first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
     pub fn list(&self, cwd: Option<&str>, agent: Option<Agent>) -> Result<Vec<SessionSummary>> {
         let identity = cwd.and_then(|cwd| identify(Path::new(cwd)));
-        let db = self.db.lock().unwrap();
-        let mut statement = db.prepare_cached(
-            "WITH active_links AS (
-                 SELECT l.session, l.agent FROM links l
-                 WHERE NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))
-             )
-             SELECT id, title, cwd, updated, events, alternate_branches,
-                    (SELECT group_concat(DISTINCT agent) FROM active_links WHERE active_links.session = sessions.id),
-                    project_remote, project_root, project_path
-             FROM sessions
-             WHERE (?1 IS NULL OR id IN (SELECT session FROM active_links WHERE agent = ?1))
-             ORDER BY updated DESC",
-        )?;
-        let rows = statement.query_map(params![agent.map(Agent::name)], |row| {
-            let agents: Option<String> = row.get(6)?;
-            let path: Option<String> = row.get(9)?;
-            let remote = row.get(7)?;
-            let root = row.get(8)?;
-            let project = path.map(|path| Project { remote, root, path });
-            Ok((
-                SessionSummary {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    cwd: row.get(2)?,
-                    updated: row.get(3)?,
-                    events: row.get(4)?,
-                    alternate_branches: row.get(5)?,
-                    agents: agents.map_or_else(Vec::new, |agents| {
-                        agents.split(',').map(String::from).collect()
-                    }),
-                },
-                project,
-            ))
-        })?;
+        let db = self.db.lock().expect("index lock is not poisoned");
         let mut sessions = Vec::new();
-        for row in rows {
-            let (summary, project) = row?;
-            if cwd.is_none_or(|cwd| {
-                matches(
-                    Path::new(cwd),
-                    identity.as_ref(),
-                    summary.cwd.as_deref(),
-                    project.as_ref(),
-                )
-            }) {
-                sessions.push(summary);
+        {
+            let mut statement = db.prepare_cached(
+                "WITH active_links AS (
+                     SELECT l.session, l.agent FROM links l
+                     WHERE NOT l.removed AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))
+                 )
+                 SELECT id, title, cwd, updated, events, alternate_branches,
+                        (SELECT group_concat(DISTINCT agent) FROM active_links WHERE active_links.session = sessions.id),
+                        project_remote, project_root, project_path
+                 FROM sessions
+                 WHERE (?1 IS NULL OR id IN (SELECT session FROM active_links WHERE agent = ?1))
+                 ORDER BY updated DESC",
+            )?;
+            let rows = statement.query_map(params![agent.map(Agent::name)], |row| {
+                let agents: Option<String> = row.get(6)?;
+                let path: Option<String> = row.get(9)?;
+                let remote = row.get(7)?;
+                let root = row.get(8)?;
+                let project = path.map(|path| Project { remote, root, path });
+                Ok((
+                    SessionSummary {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        cwd: row.get(2)?,
+                        updated: row.get(3)?,
+                        events: row.get(4)?,
+                        alternate_branches: row.get(5)?,
+                        agents: agents.map_or_else(Vec::new, |agents| {
+                            agents.split(',').map(String::from).collect()
+                        }),
+                    },
+                    project,
+                ))
+            })?;
+            for row in rows {
+                let (summary, project) = row?;
+                if cwd.is_none_or(|cwd| {
+                    matches(
+                        Path::new(cwd),
+                        identity.as_ref(),
+                        summary.cwd.as_deref(),
+                        project.as_ref(),
+                    )
+                }) {
+                    sessions.push(summary);
+                }
             }
         }
+        drop(db);
         Ok(sessions)
     }
 }
@@ -482,7 +573,7 @@ fn load(store: &Store, pending: Pending) -> Result<Loaded> {
     })
 }
 
-fn apply(transaction: &rusqlite::Transaction<'_>, loaded: Loaded) -> Result<()> {
+fn apply(transaction: &Transaction<'_>, loaded: Loaded) -> Result<()> {
     let Pending {
         id,
         rebuild,
@@ -556,7 +647,7 @@ fn unique(mut matches: Vec<String>, query: &str) -> Result<Option<String>> {
     }
 }
 
-fn remove_session(transaction: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+fn remove_session(transaction: &Transaction<'_>, id: &str) -> Result<()> {
     for sql in [
         "DELETE FROM events WHERE session = ?1",
         "DELETE FROM links WHERE session = ?1",

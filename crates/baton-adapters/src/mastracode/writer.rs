@@ -7,14 +7,14 @@ use serde_json::{Value, json};
 use crate::support::images;
 use crate::support::unit::{self, Unit};
 
-// A `mastra_messages` row before it gets its ids
+// A `mastra_messages` row before it gets its ids.
 pub(super) struct Message {
     pub(super) role: &'static str,
     pub(super) created: String,
     pub(super) content: Value,
 }
 
-// Results that directly follow their calls fold into them as MastraCode stores them; any other result and every summary become marked user rows, which MastraCode replays as user messages
+// Results that directly follow their calls fold into them as MastraCode stores them; any other result and every summary become marked user rows, which MastraCode replays as user messages.
 pub(super) fn messages(events: &[&Event], blobs: &Blobs) -> Result<Vec<Message>> {
     let units = unit::units(events);
     let mut messages: Vec<Message> = Vec::new();
@@ -77,26 +77,23 @@ pub(super) fn messages(events: &[&Event], blobs: &Blobs) -> Result<Vec<Message>>
             }
             Unit::ToolResult(event, result) => {
                 let marker = json!({"kind": "tool_result", "callId": result.call_id, "isError": result.is_error});
-                let content = marked(&result.text, &result.images, marker, blobs)?;
+                let content = marked(&result.text, &result.images, &marker, blobs)?;
                 ("user", &event.timestamp, content)
             }
             Unit::Compaction(event, summary) => {
-                let content = marked(summary, &[], json!({"kind": "compaction"}), blobs)?;
+                let content = marked(summary, &[], &json!({"kind": "compaction"}), blobs)?;
                 ("user", &event.timestamp, content)
             }
         };
-        // MastraCode orders rows by their creation time alone
+        // MastraCode orders rows by their creation time alone.
         let mut millis = time::unix_millis(timestamp);
         if let Some(previous) = previous_millis {
             millis = millis.max(previous + 1);
         }
-        let created = match time::from_unix_millis(millis) {
-            Some(created) => created,
-            None => {
-                millis = time::unix_millis(timestamp);
-                timestamp.clone()
-            }
-        };
+        let (millis, created) = time::from_unix_millis(millis).map_or_else(
+            || (time::unix_millis(timestamp), timestamp.clone()),
+            |created| (millis, created),
+        );
         previous_millis = Some(millis);
         messages.push(Message {
             role,
@@ -118,7 +115,7 @@ fn fold(invocation: &mut Value, result: &ToolResult, blobs: &Blobs) -> Result<()
     invocation["result"] = if result.images.is_empty() {
         json!(result.text)
     } else {
-        // MastraCode hands MCP-shaped content with images to the model as a multimodal result
+        // MastraCode hands MCP-shaped content with images to the model as a multimodal result.
         let mut blocks = Vec::new();
         if !result.text.is_empty() {
             blocks.push(json!({"type": "text", "text": result.text}));
@@ -135,8 +132,8 @@ fn fold(invocation: &mut Value, result: &ToolResult, blobs: &Blobs) -> Result<()
     Ok(())
 }
 
-// A user row marked for the reader, with a text part even when empty because MastraCode needs one
-fn marked(text: &str, attached: &[Image], marker: Value, blobs: &Blobs) -> Result<Value> {
+// A user row marked for the reader, with a text part even when empty because MastraCode needs one.
+fn marked(text: &str, attached: &[Image], marker: &Value, blobs: &Blobs) -> Result<Value> {
     let mut parts = vec![json!({"type": "text", "text": text})];
     parts.extend(files(attached, blobs)?);
     Ok(json!({"format": 2, "parts": parts, "metadata": {"baton": marker}}))

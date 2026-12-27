@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Agent, Project};
 
 /// The derived facts and links of a session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
     /// The session id, also used as the session directory name.
     pub id: String,
@@ -27,7 +27,7 @@ pub struct SessionMeta {
 }
 
 /// Where a session forked off another one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkPoint {
     /// The session forked from.
     pub session: String,
@@ -36,7 +36,7 @@ pub struct ForkPoint {
 }
 
 /// A native session that is kept in sync with a unified session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     /// The machine where the native session is available.
     #[serde(default)]
@@ -60,7 +60,7 @@ pub struct Link {
     /// The unified event at the end of the exported branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exported_leaf: Option<String>,
-    /// The [`Adapter::writer_version`](crate::Adapter::writer_version) that wrote an exported native session
+    /// The [`Adapter::writer_version`](crate::Adapter::writer_version) that wrote an exported native session.
     #[serde(default)]
     pub writer_version: u32,
     /// Whether the exported native session has been continued.

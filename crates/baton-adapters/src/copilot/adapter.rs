@@ -17,17 +17,23 @@ use crate::support::{files, identifiers, program};
 /// Sessions of [GitHub Copilot CLI](https://github.com/github/copilot-cli): `session-state/<session uuid>/events.jsonl` under its home directory, with the title in the `workspace.yaml` next to it.
 ///
 /// The event log is append-only and replayed in line order; events of subagents and sessions detached from another one stay out.
+#[derive(Debug)]
 pub struct CopilotAdapter {
     root: PathBuf,
 }
 
 impl CopilotAdapter {
     /// An adapter for the Copilot home directory `root`.
-    pub fn new(root: PathBuf) -> CopilotAdapter {
-        CopilotAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The Copilot home directory: `COPILOT_HOME`, or else `~/.copilot`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `COPILOT_HOME` is unset and the user's home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         match files::env_dir("COPILOT_HOME") {
             Some(root) => Ok(root),
@@ -35,7 +41,7 @@ impl CopilotAdapter {
         }
     }
 
-    // A session directory is named after the session's UUID and starts its log with that session
+    // A session directory is named after the session's UUID and starts its log with that session.
     fn probe(events: &Path) -> Result<Option<NativeSession>> {
         let Some(dir) = events.parent() else {
             return Ok(None);
@@ -79,11 +85,11 @@ impl Source for CopilotAdapter {
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
         if root.is_file() {
-            return Ok(CopilotAdapter::probe(root)?.into_iter().collect());
+            return Ok(Self::probe(root)?.into_iter().collect());
         }
         let mut sessions = Vec::new();
         for dir in files::read_dir(&root.join("session-state"))? {
-            if let Some(session) = CopilotAdapter::probe(&dir.join("events.jsonl"))? {
+            if let Some(session) = Self::probe(&dir.join("events.jsonl"))? {
                 sessions.push(session);
             }
         }
@@ -101,7 +107,7 @@ impl Source for CopilotAdapter {
 }
 
 impl Adapter for CopilotAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = identifiers::session_v4(export.seed).to_string();
         let cwd = export.cwd.to_string_lossy();
         let mut writer = EventWriter::new(blobs);
@@ -119,7 +125,7 @@ impl Adapter for CopilotAdapter {
             ("cwd", json!(cwd)),
             ("client_name", json!("github/cli")),
         ];
-        // A title the user gave stops Copilot from titling the session itself
+        // A title the user gave stops Copilot from titling the session itself.
         if let Some(title) = export.title {
             fields.push(("name", json!(title)));
             fields.push(("user_named", json!(true)));
@@ -153,7 +159,7 @@ impl Adapter for CopilotAdapter {
         files::remove_empty_dir(dir)
     }
 
-    // A UUID Copilot does not know starts a new empty session under it instead of failing
+    // A UUID Copilot does not know starts a new empty session under it instead of failing.
     fn resume_command(&self, session: &NativeSession, cwd: &Path) -> Command {
         let mut command = program::command("copilot");
         command

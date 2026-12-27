@@ -7,7 +7,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 
-// Sorted keys at every level keep hashes independent of how a native format ordered its fields
+// Sorted keys at every level keep hashes independent of how a native format ordered its fields.
 pub(crate) fn canonical_sha256(prefix: &[u8], value: &Value) -> String {
     let mut out = HashWriter(Sha256::new());
     out.0.update(prefix);
@@ -19,10 +19,10 @@ pub(crate) fn canonical_sha256(prefix: &[u8], value: &Value) -> String {
 struct HashWriter(Sha256);
 
 impl Write for HashWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
 
-        Ok(bytes.len())
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -33,8 +33,9 @@ impl Write for HashWriter {
 fn write_canonical(value: &Value, out: &mut HashWriter) -> io::Result<()> {
     match value {
         Value::Object(map) => {
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by(|left, right| left.0.cmp(right.0));
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(key, item)| (key.as_str(), item)).collect();
+            entries.sort_by_key(|(key, _)| *key);
             out.write_all(b"{")?;
             for (index, (key, item)) in entries.into_iter().enumerate() {
                 if index > 0 {
@@ -70,7 +71,7 @@ fn write_canonical(value: &Value, out: &mut HashWriter) -> io::Result<()> {
 mod tests {
     use serde_json::json;
 
-    use super::*;
+    use super::{canonical_sha256, sha256_hex};
 
     #[test]
     fn canonical_sha256_sorts_keys_recursively() {

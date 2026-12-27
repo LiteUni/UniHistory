@@ -9,11 +9,11 @@ use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images};
 use crate::vibe::parser::SYNTHETIC_PREFIX;
 
-// What Vibe itself answers a call with when it got no result
+// What Vibe itself answers a call with when it got no result.
 const NO_RESPONSE: &str =
     "<user_cancellation>Tool execution interrupted - no response available</user_cancellation>";
 
-// Each line is written the way Vibe dumps it again, every default included, so its fingerprint stays valid
+// Each line is written the way Vibe dumps it again, every default included, so its fingerprint stays valid.
 pub(super) fn messages(events: &[&Event], blobs: &Blobs) -> Result<Vec<Value>> {
     let mut writer = MessageWriter {
         calls: unit::calls_by_id(events),
@@ -40,7 +40,7 @@ pub(super) fn messages(events: &[&Event], blobs: &Blobs) -> Result<Vec<Value>> {
             Unit::Assistant(run) => {
                 for reply in unit::replies(&run) {
                     writer.close();
-                    writer.push_calls(reply.text, &reply.calls, identifiers::uuid_v4());
+                    writer.push_calls(reply.text, &reply.calls, &identifiers::uuid_v4());
                     writer.pending = reply
                         .calls
                         .iter()
@@ -61,16 +61,16 @@ pub(super) fn messages(events: &[&Event], blobs: &Blobs) -> Result<Vec<Value>> {
     Ok(writer.lines)
 }
 
-// Vibe needs the results of an assistant line's calls on the lines right after it, so where baton's order differs it gets marked lines the reader drops
+// Vibe needs the results of an assistant line's calls on the lines right after it, so where baton's order differs it gets marked lines the reader drops.
 struct MessageWriter<'a> {
     calls: HashMap<&'a str, &'a ToolCall>,
     lines: Vec<Value>,
-    // Calls of the last assistant line that have no result yet
+    // Calls of the last assistant line that have no result yet.
     pending: Vec<&'a str>,
 }
 
 impl<'a> MessageWriter<'a> {
-    fn push_calls(&mut self, text: &str, calls: &[&ToolCall], message_id: String) {
+    fn push_calls(&mut self, text: &str, calls: &[&ToolCall], message_id: &str) {
         let mut line = json!({"role": "assistant", "content": text, "injected": false, "message_id": message_id});
         if !calls.is_empty() {
             let calls: Vec<Value> = calls
@@ -91,7 +91,7 @@ impl<'a> MessageWriter<'a> {
         if let Some(position) = self.pending.iter().position(|id| *id == result.call_id) {
             self.pending.remove(position);
         } else {
-            // A result away from its call answers a marked call of its own
+            // A result away from its call answers a marked call of its own.
             self.close();
             let call = self.calls.get(result.call_id.as_str());
             let synthetic = ToolCall {
@@ -102,7 +102,7 @@ impl<'a> MessageWriter<'a> {
             self.push_calls(
                 "",
                 &[&synthetic],
-                format!("{SYNTHETIC_PREFIX}{}", identifiers::uuid_v4()),
+                &format!("{SYNTHETIC_PREFIX}{}", identifiers::uuid_v4()),
             );
         }
         let mut marker = json!({"is_error": result.is_error});
@@ -128,7 +128,7 @@ impl<'a> MessageWriter<'a> {
         Ok(())
     }
 
-    // Answers the calls still waiting, which is what Vibe would do before the next turn
+    // Answers the calls still waiting, which is what Vibe would do before the next turn.
     fn close(&mut self) {
         for id in mem::take(&mut self.pending) {
             let line = self.tool_line(
@@ -145,6 +145,9 @@ impl<'a> MessageWriter<'a> {
             .calls
             .get(id)
             .map_or("unknown", |call| call.name.as_str());
-        json!({"role": "tool", "content": content, "injected": false, "name": name, "tool_call_id": id, "tool_result": result})
+        let mut line = json!({"role": "tool", "injected": false, "name": name, "tool_call_id": id});
+        line["content"] = Value::String(content);
+        line["tool_result"] = result;
+        line
     }
 }

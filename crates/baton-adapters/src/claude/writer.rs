@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images, json};
 
-// The Claude Code version written into records; newer versions read transcripts of older ones
+// The Claude Code version written into records; newer versions read transcripts of older ones.
 const VERSION: &str = "2.1.209";
 
-// Builds a Claude Code transcript as one linear chain of records
+// Builds a Claude Code transcript as one linear chain of records.
 pub(super) struct TranscriptWriter<'a> {
     blobs: &'a Blobs,
     models: &'a Models<'a>,
@@ -20,13 +20,13 @@ pub(super) struct TranscriptWriter<'a> {
 }
 
 impl<'a> TranscriptWriter<'a> {
-    pub(super) fn new(
+    pub(super) const fn new(
         blobs: &'a Blobs,
         models: &'a Models<'a>,
         session: &'a str,
         cwd: &'a str,
-    ) -> TranscriptWriter<'a> {
-        TranscriptWriter {
+    ) -> Self {
+        Self {
             blobs,
             models,
             session,
@@ -44,7 +44,7 @@ impl<'a> TranscriptWriter<'a> {
                     self.push_record(
                         &event.timestamp,
                         "user",
-                        json!({"message": {"role": "user", "content": content}}),
+                        &json!({"message": {"role": "user", "content": content}}),
                     );
                 }
                 Unit::Assistant(events) => self.push_assistant(&events),
@@ -58,11 +58,11 @@ impl<'a> TranscriptWriter<'a> {
                     self.push_record(
                         &event.timestamp,
                         "user",
-                        json!({"message": {"role": "user", "content": [block]}}),
+                        &json!({"message": {"role": "user", "content": [block]}}),
                     );
                 }
                 Unit::Compaction(event, summary) => {
-                    // Claude resumes from the boundary, which has no parent and points back only logically
+                    // Claude resumes from the boundary, which has no parent and points back only logically.
                     let previous = self.parent.take();
                     let boundary = json!({
                         "subtype": "compact_boundary",
@@ -72,13 +72,13 @@ impl<'a> TranscriptWriter<'a> {
                         "logicalParentUuid": previous,
                         "compactMetadata": {"trigger": "manual", "preTokens": 0},
                     });
-                    self.push_record(&event.timestamp, "system", boundary);
+                    self.push_record(&event.timestamp, "system", &boundary);
                     let summary = json!({
                         "message": {"role": "user", "content": summary},
                         "isCompactSummary": true,
                         "isVisibleInTranscriptOnly": true,
                     });
-                    self.push_record(&event.timestamp, "user", summary);
+                    self.push_record(&event.timestamp, "user", &summary);
                 }
             }
         }
@@ -113,7 +113,7 @@ impl<'a> TranscriptWriter<'a> {
         } else {
             "end_turn"
         };
-        // `<synthetic>` marks replies no model produced, which baton's parser drops, so an unknown model stays empty
+        // `<synthetic>` marks replies no model produced, which baton's parser drops, so an unknown model stays empty.
         let message = json!({
             "id": format!("msg_{}", identifiers::short_hex(24)),
             "type": "message",
@@ -128,7 +128,7 @@ impl<'a> TranscriptWriter<'a> {
         self.push_record(
             &events[0].timestamp,
             "assistant",
-            json!({"message": message, "requestId": request}),
+            &json!({"message": message, "requestId": request}),
         );
     }
 
@@ -150,7 +150,7 @@ impl<'a> TranscriptWriter<'a> {
         Ok(json!(blocks))
     }
 
-    fn push_record(&mut self, timestamp: &str, kind: &str, fields: Value) {
+    fn push_record(&mut self, timestamp: &str, kind: &str, fields: &Value) {
         let uuid = identifiers::uuid_v4();
         let mut record = json!({
             "parentUuid": self.parent,

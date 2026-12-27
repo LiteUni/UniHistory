@@ -8,16 +8,17 @@ use std::{env, fs};
 
 use serde::{Deserialize, Serialize};
 
-// Each key is computed once and outside the map's lock, so threads compute different keys at once
+// Each key is computed once and outside the map's lock, so threads compute different keys at once.
 type Cache<T> = LazyLock<Mutex<HashMap<PathBuf, Arc<OnceLock<T>>>>>;
 
 fn cached<T: Clone>(cache: &Cache<T>, key: &Path, compute: impl FnOnce() -> T) -> T {
-    let cell = cache
-        .lock()
-        .unwrap()
-        .entry(key.to_path_buf())
-        .or_default()
-        .clone();
+    let cell = Arc::clone(
+        cache
+            .lock()
+            .expect("project cache lock is not poisoned")
+            .entry(key.to_path_buf())
+            .or_default(),
+    );
 
     cell.get_or_init(compute).clone()
 }
@@ -60,10 +61,8 @@ fn normalize_remote(remote: &str) -> Option<String> {
         let (authority, path) = remote.split_once(':')?;
         (authority.rsplit('@').next()?, path)
     };
-    let path = path
-        .trim_matches('/')
-        .strip_suffix(".git")
-        .unwrap_or(path.trim_matches('/'));
+    let trimmed = path.trim_matches('/');
+    let path = trimmed.strip_suffix(".git").unwrap_or(trimmed);
     if host.is_empty() || path.is_empty() {
         return None;
     }
@@ -77,6 +76,7 @@ fn normalize_remote(remote: &str) -> Option<String> {
 }
 
 fn inspect(cwd: &Path) -> Option<Project> {
+    static REPOSITORIES: Cache<Repository> = LazyLock::new(Default::default);
     if !cwd.is_dir() {
         return None;
     }
@@ -94,7 +94,6 @@ fn inspect(cwd: &Path) -> Option<Project> {
         .ok()?
         .to_string_lossy()
         .into_owned();
-    static REPOSITORIES: Cache<Repository> = LazyLock::new(Default::default);
     let Repository { remote, root } = cached(&REPOSITORIES, &top, || {
         let remotes = git(&top, &["remote"]).unwrap_or_default();
         let remote = remotes
@@ -113,6 +112,7 @@ fn inspect(cwd: &Path) -> Option<Project> {
 }
 
 /// Identifies a local working directory, caching the result for this process.
+#[must_use]
 pub fn identify(cwd: &Path) -> Option<Project> {
     static CACHE: Cache<Option<Project>> = LazyLock::new(Default::default);
     cached(&CACHE, cwd, || inspect(cwd))
@@ -178,7 +178,7 @@ fn map_path(cwd: &Path) -> Option<PathBuf> {
             })
             .collect()
     });
-    let mut best = None;
+    let mut best: Option<(usize, &Path, &Path)> = None;
     for (from, to) in MAPS.iter() {
         let Ok(suffix) = cwd.strip_prefix(from) else {
             continue;
@@ -186,14 +186,14 @@ fn map_path(cwd: &Path) -> Option<PathBuf> {
         let length = from.components().count();
         if best
             .as_ref()
-            .is_none_or(|(previous, _, _)| length > *previous)
+            .is_none_or(|(previous, ..)| length > *previous)
         {
-            best = Some((length, to, suffix));
+            best = Some((length, to.as_path(), suffix));
         }
     }
     best.map(|(_, to, suffix)| {
         if suffix.as_os_str().is_empty() {
-            to.clone()
+            to.to_path_buf()
         } else {
             to.join(suffix)
         }
@@ -202,6 +202,7 @@ fn map_path(cwd: &Path) -> Option<PathBuf> {
 }
 
 /// Resolves a recorded project and directory to a directory on this machine.
+#[must_use]
 pub fn resolve(project: Option<&Project>, cwd: Option<&str>) -> Option<PathBuf> {
     if let Some(project) = project {
         let remote_matches = checkouts().iter().filter(|(_, candidate)| {
@@ -213,7 +214,7 @@ pub fn resolve(project: Option<&Project>, cwd: Option<&str>) -> Option<PathBuf> 
         });
         if let Some(path) = remote_matches
             .chain(root_matches)
-            // Joining an empty path would add a trailing separator
+            // Joining an empty path would add a trailing separator.
             .map(|(checkout, _)| match project.path.as_str() {
                 "" => checkout.clone(),
                 path => checkout.join(path),
@@ -249,9 +250,9 @@ pub(crate) fn matches(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::path::Path;
     use std::process::Command;
+    use std::{env, fs};
 
     use super::{identify, normalize_remote, resolve};
 
@@ -286,53 +287,52 @@ mod tests {
         );
     }
 
+    fn verify_project_resolution(root: &Path) {
+        let source = root.join("source");
+        let checkouts = root.join("checkouts");
+        let recorded = root.join("recorded");
+        let mapped = root.join("mapped");
+        let project = identify(&source).unwrap();
+        assert_eq!(project.remote.as_deref(), Some("example.com/Team/Project"));
+
+        let mut nested = project.clone();
+        nested.path = "nested".into();
+        assert_eq!(
+            resolve(Some(&nested), None),
+            Some(checkouts.join("c-match/nested"))
+        );
+
+        let mut other_case = project.clone();
+        other_case.remote = Some("example.com/team/project".into());
+        assert_eq!(
+            resolve(Some(&other_case), None),
+            Some(checkouts.join("a-other"))
+        );
+
+        let mut different = project.clone();
+        different.remote = Some("example.com/TEAM/PROJECT".into());
+        assert_eq!(resolve(Some(&different), recorded.to_str()), Some(recorded));
+
+        let mut without_remote = project.clone();
+        without_remote.remote = None;
+        assert_eq!(
+            resolve(Some(&without_remote), None),
+            Some(checkouts.join("a-other"))
+        );
+
+        let mut missing = project;
+        missing.path = "missing".into();
+        let old_cwd = root.join("old/missing");
+        assert_eq!(
+            resolve(Some(&missing), old_cwd.to_str()),
+            Some(mapped.join("missing"))
+        );
+    }
+
     #[test]
     fn project_resolution() {
-        if let Some(root) = std::env::var_os("BATON_TEST_PROJECT_ROOT") {
-            let root = Path::new(&root);
-            let source = root.join("source");
-            let checkouts = root.join("checkouts");
-            let recorded = root.join("recorded");
-            let mapped = root.join("mapped");
-            let project = identify(&source).unwrap();
-            assert_eq!(project.remote.as_deref(), Some("example.com/Team/Project"));
-
-            let mut nested = project.clone();
-            nested.path = "nested".into();
-            assert_eq!(
-                resolve(Some(&nested), None),
-                Some(checkouts.join("c-match/nested"))
-            );
-
-            let mut other_case = project.clone();
-            other_case.remote = Some("example.com/team/project".into());
-            assert_eq!(
-                resolve(Some(&other_case), None),
-                Some(checkouts.join("a-other"))
-            );
-
-            let mut different = project.clone();
-            different.remote = Some("example.com/TEAM/PROJECT".into());
-            assert_eq!(
-                resolve(Some(&different), recorded.to_str()),
-                Some(recorded.clone())
-            );
-
-            let mut without_remote = project.clone();
-            without_remote.remote = None;
-            assert_eq!(
-                resolve(Some(&without_remote), None),
-                Some(checkouts.join("a-other"))
-            );
-
-            let mut missing = project;
-            missing.path = "missing".into();
-            let old_cwd = root.join("old/missing");
-            assert_eq!(
-                resolve(Some(&missing), old_cwd.to_str()),
-                Some(mapped.join("missing"))
-            );
-
+        if let Some(root) = env::var_os("BATON_TEST_PROJECT_ROOT") {
+            verify_project_resolution(Path::new(&root));
             return;
         }
 
@@ -382,7 +382,7 @@ mod tests {
             ],
         );
         let path_map = format!("{}={}", root.join("old").display(), mapped.display());
-        let mut command = Command::new(std::env::current_exe().unwrap());
+        let mut command = Command::new(env::current_exe().unwrap());
         isolate_git(&mut command, &root.join("nonexistent-gitconfig"));
         let output = command
             .args(["--exact", "project::tests::project_resolution"])

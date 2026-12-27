@@ -5,4 +5,4 @@ mod parser;
 mod tests;
 mod writer;
 
-pub use adapter::OpencodeAdapter;
+pub use self::adapter::OpencodeAdapter;

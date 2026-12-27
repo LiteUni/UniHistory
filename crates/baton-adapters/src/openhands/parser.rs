@@ -30,7 +30,7 @@ pub(super) fn drafts(
                 bodies
             }
         }
-        // The thought of an action is the text the model wrote before its call
+        // The thought of an action is the text the model wrote before its call.
         "ActionEvent" => {
             let mut bodies = thinking(&event["thinking_blocks"], &event["reasoning_content"]);
             for block in items(&event["thought"]) {
@@ -53,7 +53,7 @@ pub(super) fn drafts(
                 observation["is_error"] == true,
             )?]
         }
-        // Both stand in for a result the model saw
+        // Both stand in for a result the model saw.
         "UserRejectObservation" => {
             let reason = event["rejection_reason"].as_str().unwrap_or_default();
             vec![result(
@@ -67,10 +67,10 @@ pub(super) fn drafts(
             let error = event["error"].as_str().unwrap_or_default().to_owned();
             vec![result(event, error, Vec::new(), true)?]
         }
-        "Condensation" => vec![match json::string(&event["summary"]) {
-            Some(summary) => Body::Compaction(Compaction { summary }),
-            None => Body::Meta(json!({"type": "condensation"})),
-        }],
+        "Condensation" => vec![json::string(&event["summary"]).map_or_else(
+            || Body::Meta(json!({"type": "condensation"})),
+            |summary| Body::Compaction(Compaction { summary }),
+        )],
         _ => Vec::new(),
     };
     let timestamp = time(event, recorded)?.unwrap_or_else(|| fallback.to_owned());
@@ -85,7 +85,7 @@ pub(super) fn drafts(
     Ok(drafts)
 }
 
-// The exact time baton recorded when it wrote the event, or else the naive local time OpenHands stamps events with
+// The exact time baton recorded when it wrote the event, or else the naive local time OpenHands stamps events with.
 pub(super) fn time(event: &Value, recorded: &BTreeMap<String, String>) -> Result<Option<String>> {
     if let Some(time) = json::string(&event["id"]).and_then(|id| recorded.get(&id)) {
         return Ok(Some(time.clone()));
@@ -98,14 +98,11 @@ pub(super) fn time(event: &Value, recorded: &BTreeMap<String, String>) -> Result
 }
 
 pub(super) fn timestamp(value: &str) -> Result<String> {
-    match time::normalize(value) {
-        Some(normalized) => Ok(normalized),
-        None => local_time::parse(value),
-    }
+    time::normalize(value).map_or_else(|| local_time::parse(value), Ok)
 }
 
 fn items(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 fn content(blocks: &[Value], blobs: &Blobs) -> Result<Content> {

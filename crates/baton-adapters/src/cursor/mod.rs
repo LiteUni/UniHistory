@@ -5,5 +5,5 @@ mod parser;
 mod tests;
 mod writer;
 
-pub use adapter::CursorAdapter;
-pub use ide_adapter::CursorIdeAdapter;
+pub use self::adapter::CursorAdapter;
+pub use self::ide_adapter::CursorIdeAdapter;

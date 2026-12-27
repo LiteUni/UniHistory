@@ -1,13 +1,11 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
-// Opens a cache database for one data directory, emptying `tables` when it was filled for another one
+// Opens a cache database for one data directory, emptying `tables` when it was filled for another one.
 pub(super) fn open(path: &Path, data: &Path, schema: &str, tables: &[&str]) -> Result<Connection> {
-    use rusqlite::OptionalExtension;
-
-    let db = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut db = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
@@ -20,13 +18,15 @@ pub(super) fn open(path: &Path, data: &Path, schema: &str, tables: &[&str]) -> R
         })
         .optional()?;
     if filled_for.as_deref() != Some(data.as_ref()) {
+        let transaction = db.transaction()?;
         for table in tables {
-            db.execute(&format!("DELETE FROM {table}"), [])?;
+            transaction.execute(&format!("DELETE FROM {table}"), [])?;
         }
-        db.execute(
+        transaction.execute(
             "INSERT OR REPLACE INTO config (key, value) VALUES ('data', ?1)",
             [data.as_ref()],
         )?;
+        transaction.commit()?;
     }
     Ok(db)
 }

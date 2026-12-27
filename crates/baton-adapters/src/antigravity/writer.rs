@@ -7,7 +7,7 @@ use crate::support::protobuf::Encoder;
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images};
 
-// A row of the `steps` table; its metadata goes both into a column of its own and into the step
+// A row of the `steps` table; its metadata goes both into a column of its own and into the step.
 pub(super) struct Step {
     pub(super) kind: u64,
     pub(super) status: u64,
@@ -16,7 +16,7 @@ pub(super) struct Step {
     pub(super) millis: i64,
 }
 
-// Builds the steps the way agy writes them: a planner step per text with the calls after it, a generic step per result linked to its call through the metadata, and the steps of a user turn sharing one execution id
+// Builds the steps the way agy writes them: a planner step per text with the calls after it, a generic step per result linked to its call through the metadata, and the steps of a user turn sharing one execution id.
 pub(super) fn steps(events: &[&Event], blobs: &Blobs) -> Result<Vec<Step>> {
     let calls = unit::calls_by_id(events);
     let mut writer = StepWriter {
@@ -59,11 +59,10 @@ pub(super) fn steps(events: &[&Event], blobs: &Blobs) -> Result<Vec<Step>> {
             }
             Unit::ToolResult(event, result) => {
                 let call = calls.get(result.call_id.as_str());
-                let answered = match call {
-                    Some(call) => tool_call(call),
-                    None => Encoder::default().string(1, &result.call_id),
-                };
-                // The arguments again, one entry per top-level key with strings left unquoted, as agy lists them
+                let answered = call
+                    .copied()
+                    .map_or_else(|| Encoder::default().string(1, &result.call_id), tool_call);
+                // The arguments again, one entry per top-level key with strings left unquoted, as agy lists them.
                 let mut generic = Encoder::default();
                 if let Some(Value::Object(input)) = call.map(|call| &call.input) {
                     for (key, value) in input {
@@ -95,7 +94,7 @@ pub(super) fn steps(events: &[&Event], blobs: &Blobs) -> Result<Vec<Step>> {
                     Encoder::default(),
                 );
             }
-            // Antigravity has no compaction record, so a summary is a marked user input that agy sees after the full history
+            // Antigravity has no compaction record, so a summary is a marked user input that agy sees after the full history.
             Unit::Compaction(event, summary) => {
                 let input = Encoder::default().string(2, summary);
                 writer.push(
@@ -113,8 +112,8 @@ pub(super) fn steps(events: &[&Event], blobs: &Blobs) -> Result<Vec<Step>> {
 }
 
 pub(super) fn timestamp(millis: i64) -> Encoder {
-    let seconds = millis.div_euclid(1000) as u64;
-    let nanos = millis.rem_euclid(1000) as u64 * 1_000_000;
+    let seconds = millis.div_euclid(1000).cast_unsigned();
+    let nanos = millis.rem_euclid(1000).cast_unsigned() * 1_000_000;
     let timestamp = Encoder::default().varint(1, seconds);
     if nanos == 0 {
         timestamp
@@ -131,7 +130,7 @@ fn tool_call(call: &ToolCall) -> Encoder {
 }
 
 struct StepWriter {
-    // Shared by the steps of one user turn
+    // Shared by the steps of one user turn.
     execution: String,
     steps: Vec<Step>,
 }

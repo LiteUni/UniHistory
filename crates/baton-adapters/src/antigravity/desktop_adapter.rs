@@ -14,22 +14,28 @@ use crate::support::{files, sqlite};
 /// Conversations of the [Antigravity](https://antigravity.google/) desktop app: the CLI's conversation databases under `~/.gemini/antigravity`, with titles and workspaces in the app's summary cache.
 ///
 /// baton reads them but cannot write them: no command opens a given conversation in the app. Archived conversations, which the app empties, and subagent conversations stay out.
+#[derive(Debug)]
 pub struct AntigravityDesktopAdapter {
     root: PathBuf,
 }
 
 impl AntigravityDesktopAdapter {
     /// An adapter for the desktop app's data directory `root`.
-    pub fn new(root: PathBuf) -> AntigravityDesktopAdapter {
-        AntigravityDesktopAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The data directory, `~/.gemini/antigravity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user's home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         Ok(files::home()?.join(".gemini").join("antigravity"))
     }
 
-    // The app rewrites its cache whole, so it may be temporarily missing or incomplete
+    // The app rewrites its cache whole, so it may be temporarily missing or incomplete.
     fn summaries(root: &Path) -> HashMap<String, Summary> {
         let bytes = fs::read(root.join("agyhub_summaries_proto.pb")).unwrap_or_default();
         summary::entries(&bytes)
@@ -39,7 +45,7 @@ impl AntigravityDesktopAdapter {
     }
 }
 
-// The app empties an archived conversation and keeps its trajectory, while a subagent's trajectory names its parent
+// The app empties an archived conversation and keeps its trajectory, while a subagent's trajectory names its parent.
 fn listed(root: &Path, db: &Path, id: &str) -> Result<bool> {
     if archived(
         &fs::read_to_string(root.join("annotations").join(format!("{id}.pbtxt")))
@@ -68,7 +74,7 @@ fn listed(root: &Path, db: &Path, id: &str) -> Result<bool> {
     Ok(cascade.is_some() && !child)
 }
 
-// Whether the text-format annotations mark a conversation archived at their top level
+// Whether the text-format annotations mark a conversation archived at their top level.
 fn archived(annotations: &str) -> bool {
     let mut depth = 0;
     let mut quoted = false;
@@ -100,7 +106,7 @@ impl Source for AntigravityDesktopAdapter {
 
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let (root, dbs) = parser::databases(&self.root, path)?;
-        let summaries = AntigravityDesktopAdapter::summaries(root);
+        let summaries = Self::summaries(root);
         let summary_file = root.join("agyhub_summaries_proto.pb");
         let summary_stamp = summary_file
             .is_file()
@@ -163,6 +169,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "Protobuf text-format fixture, not a format string."
+    )]
     fn only_top_level_archived_flags_count() {
         assert!(archived(
             "archived:true  archival_status_timestamp:{seconds:1782708366  nanos:907334000}"

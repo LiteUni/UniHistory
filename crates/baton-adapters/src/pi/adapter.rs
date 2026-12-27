@@ -15,6 +15,7 @@ use crate::support::{files, identifiers, program};
 /// Sessions of [pi](https://github.com/earendil-works/pi) or of its fork [Oh My Pi](https://github.com/can1357/oh-my-pi), which share one journal format.
 ///
 /// Oh My Pi journals start with a fixed-width title slot and keep images as separate blob files; pi journals start with the session header and inline their images. Both form a tree of entries linked by `parentId`, read along the branch that ends at the last entry.
+#[derive(Debug)]
 pub struct PiAdapter {
     agent: Agent,
     root: PathBuf,
@@ -22,11 +23,16 @@ pub struct PiAdapter {
 
 impl PiAdapter {
     /// An adapter for `agent`, either [`Agent::Pi`] or [`Agent::Omp`], whose agent directory is `root`.
-    pub fn new(agent: Agent, root: PathBuf) -> PiAdapter {
-        PiAdapter { agent, root }
+    #[must_use]
+    pub const fn new(agent: Agent, root: PathBuf) -> Self {
+        Self { agent, root }
     }
 
     /// The agent directory: `PI_CODING_AGENT_DIR`, which both agents honor, or else `~/.pi/agent` for pi and `~/.omp/agent` for Oh My Pi.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `PI_CODING_AGENT_DIR` is unset and the home directory cannot be determined.
     pub fn default_root(agent: Agent) -> Result<PathBuf> {
         if let Some(root) = files::env_dir("PI_CODING_AGENT_DIR") {
             return Ok(root);
@@ -39,7 +45,7 @@ impl PiAdapter {
         self.agent == Agent::Omp
     }
 
-    // A journal belongs to Oh My Pi exactly when it starts with a title slot, which tells the two apart in a shared directory
+    // A journal belongs to Oh My Pi exactly when it starts with a title slot, which tells the two apart in a shared directory.
     fn probe(&self, file: &Path) -> Result<Option<NativeSession>> {
         let head = files::head(file, 2)?;
         let slotted = head.first().is_some_and(|first| first["type"] == "title");
@@ -57,7 +63,7 @@ impl PiAdapter {
         }))
     }
 
-    // The directory a session of `cwd` goes into; Oh My Pi shortens paths inside the temporary directory, and then those inside the home directory, which holds the temporary one on Windows
+    // The directory a session of `cwd` goes into; Oh My Pi shortens paths inside the temporary directory, and then those inside the home directory, which holds the temporary one on Windows.
     fn bucket(&self, cwd: &str) -> String {
         let escape = |path: &str| path.replace(['/', '\\', ':'], "-");
         if self.is_omp() {
@@ -113,7 +119,7 @@ impl Source for PiAdapter {
         cursor: Option<&Cursor>,
         blobs: &Blobs,
     ) -> Result<NativeRead> {
-        // Blob references point into the agent directory the journal lives in, which may not be the default one
+        // Blob references point into the agent directory the journal lives in, which may not be the default one.
         let blob_dir = session
             .path
             .ancestors()
@@ -131,15 +137,15 @@ impl Adapter for PiAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let created = export.created;
         let cwd = export.cwd.to_string_lossy();
         let Some(started) = time::parse(created) else {
             bail!("session creation time `{created}` is not RFC 3339");
         };
-        let id =
-            identifiers::session_v7(export.seed, started.timestamp_millis() as u64).to_string();
-        let file = format!("{}_{id}.jsonl", started.format("%Y-%m-%dT%H-%M-%S-%3fZ"));
+        let id = identifiers::session_v7(export.seed, started.as_millisecond().cast_unsigned())
+            .to_string();
+        let file = format!("{}_{id}.jsonl", started.strftime("%Y-%m-%dT%H-%M-%S-%3fZ"));
         let path = self
             .root
             .join("sessions")
@@ -155,7 +161,7 @@ impl Adapter for PiAdapter {
             &json!({"type": "session", "version": 3, "id": id, "timestamp": created, "cwd": cwd}),
         );
         writer.push_events(export.events)?;
-        // Oh My Pi keeps the title in its slot, pi in a trailing session_info entry
+        // Oh My Pi keeps the title in its slot, pi in a trailing session_info entry.
         if !self.is_omp()
             && let Some(title) = export.title
         {

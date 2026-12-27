@@ -7,6 +7,6 @@ mod summary;
 mod tests;
 mod writer;
 
-pub use adapter::AntigravityAdapter;
-pub use desktop_adapter::AntigravityDesktopAdapter;
-pub use ide_adapter::AntigravityIdeAdapter;
+pub use self::adapter::AntigravityAdapter;
+pub use self::desktop_adapter::AntigravityDesktopAdapter;
+pub use self::ide_adapter::AntigravityIdeAdapter;

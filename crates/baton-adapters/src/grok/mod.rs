@@ -3,4 +3,4 @@ mod bucket;
 mod parser;
 mod writer;
 
-pub use adapter::GrokAdapter;
+pub use self::adapter::GrokAdapter;

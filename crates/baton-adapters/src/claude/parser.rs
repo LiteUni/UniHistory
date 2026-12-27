@@ -11,7 +11,7 @@ use crate::support::model::LEGACY_PLACEHOLDER;
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// Reads the records of a Claude Code transcript
+// Reads the records of a Claude Code transcript.
 pub(super) struct TranscriptParser<'a> {
     blobs: &'a Blobs,
     info: Info,
@@ -21,8 +21,8 @@ pub(super) struct TranscriptParser<'a> {
 }
 
 impl<'a> TranscriptParser<'a> {
-    pub(super) fn new(blobs: &'a Blobs) -> TranscriptParser<'a> {
-        TranscriptParser {
+    pub(super) fn new(blobs: &'a Blobs) -> Self {
+        Self {
             blobs,
             info: Info::default(),
             custom_title: None,
@@ -71,7 +71,7 @@ impl<'a> TranscriptParser<'a> {
         }
     }
 
-    // A user record can mix tool results with text, so text before a result becomes its own message
+    // A user record can mix tool results with text, so text before a result becomes its own message.
     fn user(&self, content: &Value) -> Result<Vec<Body>> {
         let Some(blocks) = content.as_array() else {
             let text = content.as_str().unwrap_or_default().to_owned();
@@ -141,52 +141,52 @@ impl<'a> TranscriptParser<'a> {
         ) else {
             return Ok(None);
         };
-        match images::decode(data) {
-            Some(bytes) => images::store(self.blobs, mime, &bytes).map(Some),
-            None => Ok(None),
-        }
+        images::decode(data).map_or_else(
+            || Ok(None),
+            |bytes| images::store(self.blobs, mime, &bytes).map(Some),
+        )
     }
 }
 
 impl Parser for TranscriptParser<'_> {
-    fn line(&mut self, _offset: u64, record: Value) -> Result<Line> {
-        if record["isSidechain"] == true {
+    fn line(&mut self, _offset: u64, value: Value) -> Result<Line> {
+        if value["isSidechain"] == true {
             return Ok(Line::Skip);
         }
-        match record["type"].as_str().unwrap_or_default() {
+        match value["type"].as_str().unwrap_or_default() {
             "custom-title" => {
                 self.custom_title =
-                    json::string(&record["customTitle"]).or(self.custom_title.take());
+                    json::string(&value["customTitle"]).or_else(|| self.custom_title.take());
             }
             "ai-title" => {
-                self.ai_title = json::string(&record["aiTitle"]).or(self.ai_title.take());
+                self.ai_title = json::string(&value["aiTitle"]).or_else(|| self.ai_title.take());
             }
-            // Claude Code 1.x titled sessions with summary records
+            // Claude Code 1.x titled sessions with summary records.
             "summary" if self.ai_title.is_none() => {
-                self.ai_title = json::string(&record["summary"]);
+                self.ai_title = json::string(&value["summary"]);
             }
             _ => {}
         }
-        let Some(id) = json::string(&record["uuid"]) else {
+        let Some(id) = json::string(&value["uuid"]) else {
             return Ok(Line::Skip);
         };
         if self.info.cwd.is_none() {
-            self.info.cwd = json::string(&record["cwd"]);
+            self.info.cwd = json::string(&value["cwd"]);
         }
         let fallback = self.info.created.clone().unwrap_or_else(time::now);
-        let timestamp = json::timestamp(&record["timestamp"], &fallback);
+        let timestamp = json::timestamp(&value["timestamp"], &fallback);
         if self.info.created.is_none() {
             self.info.created = Some(timestamp.clone());
         }
-        // A compaction boundary has no parent; it points back through logicalParentUuid instead
-        let boundary = record["type"] == "system" && record["subtype"] == "compact_boundary";
-        let parent = match json::string(&record["parentUuid"]) {
+        // A compaction boundary has no parent; it points back through logicalParentUuid instead.
+        let boundary = value["type"] == "system" && value["subtype"] == "compact_boundary";
+        let parent = match json::string(&value["parentUuid"]) {
             Some(parent) => Some(parent),
-            None if boundary => json::string(&record["logicalParentUuid"]),
+            None if boundary => json::string(&value["logicalParentUuid"]),
             None => None,
         };
         let mut drafts = Vec::new();
-        for body in self.bodies(&record)? {
+        for body in self.bodies(&value)? {
             drafts.push(Draft {
                 timestamp: timestamp.clone(),
                 native_entry_id: Some(id.clone()),

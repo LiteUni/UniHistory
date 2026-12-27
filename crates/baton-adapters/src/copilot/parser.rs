@@ -10,28 +10,28 @@ use serde_json::{Value, json};
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// Reads a Copilot event log, which Copilot replays strictly in line order
+// Reads a Copilot event log, which Copilot replays strictly in line order.
 pub(super) struct EventParser<'a> {
     blobs: &'a Blobs,
-    // Whether the parser continues an earlier read, which never saw the records before the cursor
+    // Whether the parser continues an earlier read, which never saw the records before the cursor.
     continuing: bool,
     last: Option<String>,
     assets: HashMap<String, Image>,
-    // Set when a record refers to an image asset this read has not seen
+    // Set when a record refers to an image asset this read has not seen.
     missing_asset: bool,
     compaction_start: Option<String>,
     info: Info,
 }
 
-// What one record adds to the conversation
+// What one record adds to the conversation.
 struct Entry {
     bodies: Vec<Body>,
     anchor: Option<String>,
 }
 
 impl<'a> EventParser<'a> {
-    pub(super) fn new(blobs: &'a Blobs, leaf: Option<&str>) -> EventParser<'a> {
-        EventParser {
+    pub(super) fn new(blobs: &'a Blobs, leaf: Option<&str>) -> Self {
+        Self {
             blobs,
             continuing: leaf.is_some(),
             last: leaf.map(String::from),
@@ -44,7 +44,7 @@ impl<'a> EventParser<'a> {
 
     fn entry(&mut self, record: &Value, id: &str) -> Result<Entry> {
         let data = &record["data"];
-        // Subagents record their own turns into the parent's log
+        // Subagents record their own turns into the parent's log.
         let subagent = !record["agentId"].is_null() || !data["parentToolCallId"].is_null();
         let bodies = match record["type"].as_str().unwrap_or_default() {
             "session.start" => {
@@ -63,81 +63,23 @@ impl<'a> EventParser<'a> {
                 }
                 Vec::new()
             }
-            // Messages with a source were injected by the runtime, not typed
+            // Messages with a source were injected by the runtime, not typed.
             "user.message"
                 if !subagent
                     && json::string(&data["source"]).is_none()
                     && data["isAutopilotContinuation"] != true =>
             {
-                let attachments = data["attachments"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let mut attached = Vec::new();
-                for attachment in attachments {
-                    attached.extend(self.image(attachment)?);
-                }
-                let content = Content {
-                    text: data["content"].as_str().unwrap_or_default().to_owned(),
-                    images: attached,
-                };
-                normalize::user(content).into_iter().collect()
+                self.user_message(data)?
             }
-            "assistant.message" if !subagent => {
-                let mut bodies = Vec::new();
-                let thinking = Thinking {
-                    text: data["reasoningText"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    signature: json::string(&data["reasoningOpaque"])
-                        .or_else(|| json::string(&data["encryptedContent"])),
-                };
-                if !thinking.text.is_empty() || thinking.signature.is_some() {
-                    bodies.push(Body::Thinking(thinking));
-                }
-                bodies.extend(data["content"].as_str().and_then(normalize::assistant));
-                let requests = data["toolRequests"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                for request in requests {
-                    bodies.push(Body::ToolCall(ToolCall {
-                        call_id: normalize::call_id(&request["toolCallId"])?,
-                        name: request["name"].as_str().unwrap_or("unknown").to_owned(),
-                        input: normalize::tool_input(request["arguments"].clone()),
-                    }));
-                }
-                bodies
-            }
+            "assistant.message" if !subagent => Self::assistant_message(data)?,
             "tool.execution_complete" if !subagent && data["isUserRequested"] != true => {
-                let result = &data["result"];
-                let text = result["content"]
-                    .as_str()
-                    .or(data["error"]["message"].as_str())
-                    .unwrap_or_default();
-                let binaries = result["binaryResultsForLlm"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let mut attached = Vec::new();
-                for binary in binaries {
-                    if binary["type"] == "image" && binary["omittedReason"].is_null() {
-                        attached.extend(self.image(binary)?);
-                    }
-                }
-                vec![Body::ToolResult(ToolResult {
-                    call_id: normalize::call_id(&data["toolCallId"])?,
-                    text: text.to_owned(),
-                    images: attached,
-                    is_error: data["success"] == false,
-                })]
+                self.tool_complete(data)?
             }
             "session.compaction_start" => {
                 self.compaction_start = Some(id.to_owned());
                 Vec::new()
             }
-            // A summary replaces the messages that existed when its compaction started, so it goes before the later ones
+            // A summary replaces the messages that existed when its compaction started, so it goes before the later ones.
             "session.compaction_complete" => {
                 let start = self.compaction_start.take();
                 if let Some(summary) = data["summaryContent"].as_str()
@@ -161,7 +103,72 @@ impl<'a> EventParser<'a> {
         })
     }
 
-    // An image attachment or tool binary, inline or referring to an earlier asset record
+    fn user_message(&mut self, data: &Value) -> Result<Vec<Body>> {
+        let attachments = data["attachments"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let mut attached = Vec::new();
+        for attachment in attachments {
+            attached.extend(self.image(attachment)?);
+        }
+        let content = Content {
+            text: data["content"].as_str().unwrap_or_default().to_owned(),
+            images: attached,
+        };
+        Ok(normalize::user(content).into_iter().collect())
+    }
+
+    fn assistant_message(data: &Value) -> Result<Vec<Body>> {
+        let mut bodies = Vec::new();
+        let thinking = Thinking {
+            text: data["reasoningText"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            signature: json::string(&data["reasoningOpaque"])
+                .or_else(|| json::string(&data["encryptedContent"])),
+        };
+        if !thinking.text.is_empty() || thinking.signature.is_some() {
+            bodies.push(Body::Thinking(thinking));
+        }
+        bodies.extend(data["content"].as_str().and_then(normalize::assistant));
+        let requests = data["toolRequests"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        for request in requests {
+            bodies.push(Body::ToolCall(ToolCall {
+                call_id: normalize::call_id(&request["toolCallId"])?,
+                name: request["name"].as_str().unwrap_or("unknown").to_owned(),
+                input: normalize::tool_input(request["arguments"].clone()),
+            }));
+        }
+        Ok(bodies)
+    }
+
+    fn tool_complete(&mut self, data: &Value) -> Result<Vec<Body>> {
+        let result = &data["result"];
+        let text = result["content"]
+            .as_str()
+            .or_else(|| data["error"]["message"].as_str())
+            .unwrap_or_default();
+        let binaries = result["binaryResultsForLlm"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let mut attached = Vec::new();
+        for binary in binaries {
+            if binary["type"] == "image" && binary["omittedReason"].is_null() {
+                attached.extend(self.image(binary)?);
+            }
+        }
+        Ok(vec![Body::ToolResult(ToolResult {
+            call_id: normalize::call_id(&data["toolCallId"])?,
+            text: text.to_owned(),
+            images: attached,
+            is_error: data["success"] == false,
+        })])
+    }
+
+    // An image attachment or tool binary, inline or referring to an earlier asset record.
     fn image(&mut self, reference: &Value) -> Result<Option<Image>> {
         if let Some(asset) = reference["assetId"].as_str() {
             let image = self.assets.get(asset).cloned();
@@ -181,22 +188,22 @@ impl<'a> EventParser<'a> {
 }
 
 impl Parser for EventParser<'_> {
-    fn line(&mut self, _offset: u64, record: Value) -> Result<Line> {
-        let Some(id) = json::string(&record["id"]) else {
+    fn line(&mut self, _offset: u64, value: Value) -> Result<Line> {
+        let Some(id) = json::string(&value["id"]) else {
             return Ok(Line::Skip);
         };
         self.missing_asset = false;
-        let entry = self.entry(&record, &id)?;
+        let entry = self.entry(&value, &id)?;
         let compacted = entry
             .bodies
             .iter()
             .any(|body| matches!(body, Body::Compaction(_)));
-        // An incremental read never saw the assets and the compaction start before the cursor
+        // An incremental read never saw the assets and the compaction start before the cursor.
         if self.continuing && (self.missing_asset || compacted) {
             return Ok(Line::Restart);
         }
         let fallback = self.info.created.clone().unwrap_or_else(time::now);
-        let timestamp = json::timestamp(&record["timestamp"], &fallback);
+        let timestamp = json::timestamp(&value["timestamp"], &fallback);
         let mut drafts = Vec::with_capacity(entry.bodies.len());
         for body in entry.bodies {
             drafts.push(Draft {
@@ -205,7 +212,7 @@ impl Parser for EventParser<'_> {
                 body,
             });
         }
-        // The file order is the chain, which also holds where Copilot rotated or repaired the stored parent links
+        // The file order is the chain, which also holds where Copilot rotated or repaired the stored parent links.
         let parent = self.last.replace(id.clone());
         Ok(Line::Node(Node {
             id,
@@ -221,8 +228,7 @@ impl Parser for EventParser<'_> {
 }
 
 fn model(value: &Value) -> Vec<Body> {
-    match value.as_str() {
-        Some(model) => vec![Body::Meta(json!({"type": "model", "model": model}))],
-        None => Vec::new(),
-    }
+    value.as_str().map_or_else(Vec::new, |model| {
+        vec![Body::Meta(json!({"type": "model", "model": model}))]
+    })
 }

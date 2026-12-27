@@ -7,22 +7,22 @@ use serde_json::{Value, json};
 use crate::support::unit::{self, Unit};
 use crate::support::{images, json};
 
-// Kimi rewrites a journal of any other protocol version when it loads it
+// Kimi rewrites a journal of any other protocol version when it loads it.
 const PROTOCOL_VERSION: &str = "1.5";
 
-// Builds a Kimi Code main agent journal from context messages, with strictly increasing times
+// Builds a Kimi Code main agent journal from context messages, with strictly increasing times.
 pub(super) struct WireWriter<'a> {
     blobs: &'a Blobs,
     out: String,
     time: i64,
-    // Messages in Kimi's context since the last compaction, which the next one replaces
+    // Messages in Kimi's context since the last compaction, which the next one replaces.
     context: usize,
     last_prompt: Option<&'a str>,
 }
 
 impl<'a> WireWriter<'a> {
-    pub(super) fn new(blobs: &'a Blobs, created: i64) -> WireWriter<'a> {
-        let mut writer = WireWriter {
+    pub(super) fn new(blobs: &'a Blobs, created: i64) -> Self {
+        let mut writer = Self {
             blobs,
             out: String::new(),
             time: 0,
@@ -48,9 +48,9 @@ impl<'a> WireWriter<'a> {
                     content.extend(self.image_parts(&user.images)?);
                     self.last_prompt = Some(&user.text);
                     let message = json!({"role": "user", "content": content, "toolCalls": [], "origin": {"kind": "user"}});
-                    self.push_message(event, message);
+                    self.push_message(event, &message);
                 }
-                // Text and calls are kept apart in a message, so a text after a call starts the next one
+                // Text and calls are kept apart in a message, so a text after a call starts the next one.
                 Unit::Assistant(run) => {
                     for segment in unit::segments(&run) {
                         let content: Vec<Value> = segment
@@ -65,7 +65,7 @@ impl<'a> WireWriter<'a> {
                         }
                         let message =
                             json!({"role": "assistant", "content": content, "toolCalls": calls});
-                        self.push_message(segment.event, message);
+                        self.push_message(segment.event, &message);
                     }
                 }
                 Unit::ToolResult(event, result) => {
@@ -78,9 +78,9 @@ impl<'a> WireWriter<'a> {
                     if result.is_error {
                         message["isError"] = json!(true);
                     }
-                    self.push_message(event, message);
+                    self.push_message(event, &message);
                 }
-                // With a legacy tail, the context Kimi resumes is the summary followed by the messages after the compacted ones
+                // With a legacy tail, the context Kimi resumes is the summary followed by the messages after the compacted ones.
                 Unit::Compaction(event, summary) => {
                     let record = json!({"type": "context.apply_compaction", "agentId": "main", "summary": summary,
                                         "compactedCount": self.context, "legacyTail": true, "tokensBefore": 0});
@@ -92,11 +92,11 @@ impl<'a> WireWriter<'a> {
         Ok(())
     }
 
-    pub(super) fn last_prompt(&self) -> Option<&'a str> {
+    pub(super) const fn last_prompt(&self) -> Option<&'a str> {
         self.last_prompt
     }
 
-    pub(super) fn updated(&self) -> i64 {
+    pub(super) const fn updated(&self) -> i64 {
         self.time
     }
 
@@ -113,7 +113,7 @@ impl<'a> WireWriter<'a> {
         Ok(parts)
     }
 
-    fn push_message(&mut self, event: &Event, message: Value) {
+    fn push_message(&mut self, event: &Event, message: &Value) {
         self.push_record(
             event,
             json!({"type": "context.append_message", "agentId": "main", "message": message}),

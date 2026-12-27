@@ -10,7 +10,7 @@ use crate::support::model::LEGACY_PLACEHOLDER;
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json, tool_order};
 
-// Tool results follow the step that produced them, where the model saw them, and a compaction request with its summary reply becomes one compaction
+// Tool results follow the step that produced them, where the model saw them, and a compaction request with its summary reply becomes one compaction.
 pub(in crate::opencode) fn parse(bundle: &Value, blobs: &Blobs) -> Result<NativeRead> {
     let session = &bundle["info"];
     let created = session["time"]["created"]
@@ -20,101 +20,33 @@ pub(in crate::opencode) fn parse(bundle: &Value, blobs: &Blobs) -> Result<Native
     let mut drafts = Vec::new();
     let mut compacting = false;
     let mut model: Option<(String, String)> = None;
-    let messages = bundle["messages"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let messages = bundle["messages"].as_array().map_or(&[][..], Vec::as_slice);
     for message in messages {
         let head = &message["info"];
-        let parts = message["parts"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let parts = message["parts"].as_array().map_or(&[][..], Vec::as_slice);
         let timestamp = json::timestamp_from_millis(&head["time"]["created"], &fallback);
-        let draft = |body: Body, native_entry_id: &Value| Draft {
-            timestamp: timestamp.clone(),
-            native_entry_id: json::string(native_entry_id),
-            body,
-        };
         match head["role"].as_str().unwrap_or_default() {
             "user" if parts.iter().any(|part| part["type"] == "compaction") => compacting = true,
             "user" => {
-                let mut attached = Vec::new();
-                for part in parts {
-                    if part["type"] == "file" {
-                        attached.extend(file_image(blobs, part)?);
-                    }
-                }
-                let content = Content {
-                    text: text(parts),
-                    images: attached,
-                };
-                if let Some(body) = normalize::user(content) {
-                    drafts.push(draft(body, &head["id"]));
+                if let Some(body) = user_body(parts, blobs)? {
+                    drafts.push(draft(&timestamp, body, &head["id"]));
                 }
             }
             "assistant" if compacting && head["summary"] == true => {
                 compacting = false;
                 let summary = text(parts);
                 if !summary.trim().is_empty() {
-                    drafts.push(draft(Body::Compaction(Compaction { summary }), &head["id"]));
+                    drafts.push(draft(
+                        &timestamp,
+                        Body::Compaction(Compaction { summary }),
+                        &head["id"],
+                    ));
                 }
             }
             "assistant" => {
-                let start = drafts.len();
-                let mut results = Vec::new();
-                for part in parts {
-                    match part["type"].as_str().unwrap_or_default() {
-                        "text" if part["ignored"] != true => {
-                            if let Some(body) = part["text"].as_str().and_then(normalize::assistant)
-                            {
-                                drafts.push(draft(body, &part["id"]));
-                            }
-                        }
-                        "reasoning" => {
-                            if let Some(text) = json::string(&part["text"]) {
-                                let thinking = Body::Thinking(Thinking {
-                                    text,
-                                    signature: None,
-                                });
-                                drafts.push(draft(thinking, &part["id"]));
-                            }
-                        }
-                        "tool" => {
-                            if tool_order::synthetic_call_id(&part["state"]).is_none() {
-                                drafts.push(draft(tool_call(part)?, &part["id"]));
-                            }
-                            if let Some(result) = tool_result(blobs, part)? {
-                                results.push(draft(result, &part["id"]));
-                            }
-                        }
-                        "step-start" | "step-finish" => drafts.append(&mut results),
-                        _ => {}
-                    }
-                }
-                drafts.append(&mut results);
-                if drafts.len() > start
-                    && head["summary"] != true
-                    && let (Some(provider), Some(id)) =
-                        (head["providerID"].as_str(), head["modelID"].as_str())
-                    && !provider.is_empty()
-                    && provider != LEGACY_PLACEHOLDER
-                    && !id.is_empty()
-                    && model
-                        .as_ref()
-                        .is_none_or(|(previous_provider, previous_id)| {
-                            previous_provider != provider || previous_id != id
-                        })
-                {
-                    drafts.insert(
-                        start,
-                        draft(
-                            Body::Meta(json!({"type": "model", "provider": provider, "model": id})),
-                            &head["id"],
-                        ),
-                    );
-                    model = Some((provider.to_owned(), id.to_owned()));
-                }
+                drafts.extend(assistant_drafts(
+                    head, parts, &timestamp, blobs, &mut model,
+                )?);
             }
             _ => {}
         }
@@ -136,7 +68,91 @@ pub(in crate::opencode) fn parse(bundle: &Value, blobs: &Blobs) -> Result<Native
     })
 }
 
-// A placeholder title is no title, so it never replaces a real one
+fn draft(timestamp: &str, body: Body, native_entry_id: &Value) -> Draft {
+    Draft {
+        timestamp: timestamp.to_owned(),
+        native_entry_id: json::string(native_entry_id),
+        body,
+    }
+}
+
+fn user_body(parts: &[Value], blobs: &Blobs) -> Result<Option<Body>> {
+    let mut attached = Vec::new();
+    for part in parts {
+        if part["type"] == "file" {
+            attached.extend(file_image(blobs, part)?);
+        }
+    }
+    Ok(normalize::user(Content {
+        text: text(parts),
+        images: attached,
+    }))
+}
+
+fn assistant_drafts(
+    head: &Value,
+    parts: &[Value],
+    timestamp: &str,
+    blobs: &Blobs,
+    model: &mut Option<(String, String)>,
+) -> Result<Vec<Draft>> {
+    let mut drafts = Vec::new();
+    let mut results = Vec::new();
+    for part in parts {
+        match part["type"].as_str().unwrap_or_default() {
+            "text" if part["ignored"] != true => {
+                if let Some(body) = part["text"].as_str().and_then(normalize::assistant) {
+                    drafts.push(draft(timestamp, body, &part["id"]));
+                }
+            }
+            "reasoning" => {
+                if let Some(text) = json::string(&part["text"]) {
+                    let thinking = Body::Thinking(Thinking {
+                        text,
+                        signature: None,
+                    });
+                    drafts.push(draft(timestamp, thinking, &part["id"]));
+                }
+            }
+            "tool" => {
+                if tool_order::synthetic_call_id(&part["state"]).is_none() {
+                    drafts.push(draft(timestamp, tool_call(part)?, &part["id"]));
+                }
+                if let Some(result) = tool_result(blobs, part)? {
+                    results.push(draft(timestamp, result, &part["id"]));
+                }
+            }
+            "step-start" | "step-finish" => drafts.append(&mut results),
+            _ => {}
+        }
+    }
+    drafts.append(&mut results);
+    if !drafts.is_empty()
+        && head["summary"] != true
+        && let (Some(provider), Some(id)) = (head["providerID"].as_str(), head["modelID"].as_str())
+        && !provider.is_empty()
+        && provider != LEGACY_PLACEHOLDER
+        && !id.is_empty()
+        && model
+            .as_ref()
+            .is_none_or(|(previous_provider, previous_id)| {
+                previous_provider != provider || previous_id != id
+            })
+    {
+        drafts.insert(
+            0,
+            draft(
+                timestamp,
+                Body::Meta(json!({"type": "model", "provider": provider, "model": id})),
+                &head["id"],
+            ),
+        );
+        *model = Some((provider.to_owned(), id.to_owned()));
+    }
+    Ok(drafts)
+}
+
+// A placeholder title is no title, so it never replaces a real one.
 pub(in crate::opencode) fn named(title: Option<String>) -> Option<String> {
     title.filter(|title| !title.is_empty() && !title.starts_with(UNNAMED))
 }
@@ -149,15 +165,14 @@ fn tool_call(part: &Value) -> Result<Body> {
     }))
 }
 
-// Pending and running calls have no result yet
+// Pending and running calls have no result yet.
 fn tool_result(blobs: &Blobs, part: &Value) -> Result<Option<Body>> {
     let state = &part["state"];
     let (text, attached, is_error) = match state["status"].as_str().unwrap_or_default() {
         "completed" => {
             let attachments = state["attachments"]
                 .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+                .map_or(&[][..], Vec::as_slice);
             let mut attached = Vec::new();
             for attachment in attachments {
                 attached.extend(file_image(blobs, attachment)?);

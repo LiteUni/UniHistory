@@ -1,8 +1,10 @@
+use std::fmt::Write;
+
 use serde_json::Value;
 
 use crate::support::identifiers;
 
-// Vibe appends to a transcript only while its last line hashes to the stored fingerprint, which it computes over Python's `json.dumps(message, sort_keys=True)`
+// Vibe appends to a transcript only while its last line hashes to the stored fingerprint, which it computes over Python's `json.dumps(message, sort_keys=True)`.
 pub(super) fn fingerprint(message: &Value) -> String {
     let mut text = String::new();
     write(message, &mut text);
@@ -40,7 +42,7 @@ fn write(value: &Value, out: &mut String) {
     }
 }
 
-// Python escapes everything outside printable ASCII by default, as UTF-16 units
+// Python escapes everything outside printable ASCII by default, as UTF-16 units.
 fn string(text: &str, out: &mut String) {
     out.push('"');
     for char in text.chars() {
@@ -56,7 +58,7 @@ fn string(text: &str, out: &mut String) {
             _ => {
                 let mut units = [0; 2];
                 for unit in char.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
+                    write!(out, "\\u{unit:04x}").expect("writing to a string cannot fail");
                 }
             }
         }
@@ -70,7 +72,7 @@ mod tests {
 
     use super::*;
 
-    // Digests CPython computes for the same messages
+    // Digests CPython computes for the same messages.
     #[test]
     fn fingerprints_match_python() {
         let user = json!({"role": "user", "content": "hi", "injected": false, "message_id": "00000000-0000-4000-8000-000000000001"});

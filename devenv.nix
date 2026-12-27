@@ -15,7 +15,16 @@
   };
 
   git-hooks.hooks = {
+    actionlint.enable = true;
     alejandra = {
+      enable = true;
+      excludes = ["^Cargo\\.nix$"];
+    };
+    deadnix = {
+      enable = true;
+      excludes = ["^Cargo\\.nix$"];
+    };
+    statix = {
       enable = true;
       excludes = ["^Cargo\\.nix$"];
     };
@@ -24,10 +33,13 @@
   };
 
   packages = [
+    pkgs.actionlint
     pkgs.cargo-nextest
     pkgs.cargo-pretty
     pkgs.crate2nix
+    pkgs.deadnix
     pkgs.sccache
+    pkgs.statix
   ];
 
   files = let
@@ -48,7 +60,10 @@
     sccache --version
     which cargo-pretty
     crate2nix --version
+    actionlint --version
     alejandra --version
+    deadnix --version
+    statix --help >/dev/null
     rustfmt --version
     clippy-driver --version
     rust-analyzer --version

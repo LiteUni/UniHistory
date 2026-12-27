@@ -1,11 +1,12 @@
-//! Migration preserves legacy sessions when event files are incomplete or invalid
+//! Migration preserves legacy sessions when event files are incomplete or invalid.
 
 use std::fs;
 use std::path::Path;
 
-use super::support::Home;
 use baton_core::{Agent, Body, Draft, Event, User};
 use serde_json::json;
+
+use super::support::Home;
 
 fn legacy(dir: &Path, id: &str, contents: Option<&str>) {
     fs::create_dir_all(dir).unwrap();

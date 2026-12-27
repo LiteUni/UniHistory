@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, bail};
@@ -8,7 +8,7 @@ use baton_core::{
     Adapter, Agent, Blobs, Body, Cursor, Draft, Export, Info, NativeRead, NativeSession, Progress,
     Source, time,
 };
-use chrono::Local;
+use jiff::tz::TimeZone;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use crate::hermes::parser::{self, Row};
 use crate::hermes::writer;
 use crate::support::{files, identifiers, json, program, sqlite};
 
-// The sessions Hermes lists: no delegated subagent runs, tool sessions or hidden plugin sessions, and child sessions only where they branched off or replaced their parent
+// The sessions Hermes lists: no delegated subagent runs, tool sessions or hidden plugin sessions, and child sessions only where they branched off or replaced their parent.
 const LISTED: &str = "
 SELECT s.id FROM sessions s
 WHERE (s.parent_session_id IS NULL
@@ -31,7 +31,7 @@ WHERE (s.parent_session_id IS NULL
   AND json_extract(COALESCE(s.model_config, '{}'), '$._delegate_from') IS NULL
   AND s.hidden = 0 AND s.source != 'tool'";
 
-// The session a compression rotated into, picked the way Hermes picks it on resume
+// The session a compression rotated into, picked the way Hermes picks it on resume.
 const CONTINUATION: &str = "
 SELECT child.id FROM sessions parent JOIN sessions child ON child.parent_session_id = parent.id
 WHERE parent.id = ?1 AND parent.end_reason = 'compression'
@@ -44,7 +44,7 @@ ORDER BY CASE WHEN child.end_reason = 'compression' THEN 0 WHEN child.ended_at I
          child.started_at DESC, child.id DESC
 LIMIT 1";
 
-// Active rows are what Hermes replays; rows baton archived behind its own summary are history Hermes no longer needs
+// Active rows are what Hermes replays; rows baton archived behind its own summary are history Hermes no longer needs.
 const ROWS: &str = "
 SELECT id, role, COALESCE(content, ''), tool_call_id, tool_calls, effect_disposition, timestamp,
        COALESCE(NULLIF(reasoning, ''), NULLIF(reasoning_content, '')),
@@ -58,17 +58,23 @@ ORDER BY id";
 /// Sessions of [Hermes Agent](https://github.com/NousResearch/hermes-agent): rows of the SQLite database `state.db` in its home directory, read and inserted directly.
 ///
 /// A session is the active rows of its messages; when Hermes rotates a session on compaction, the hidden session it continues in is read as part of it.
+#[derive(Debug)]
 pub struct HermesAdapter {
     home: PathBuf,
 }
 
 impl HermesAdapter {
     /// An adapter for the Hermes home directory `home`, which holds `state.db`.
-    pub fn new(home: PathBuf) -> HermesAdapter {
-        HermesAdapter { home }
+    #[must_use]
+    pub const fn new(home: PathBuf) -> Self {
+        Self { home }
     }
 
     /// The Hermes home directory: `HERMES_HOME`, or else `~/.hermes` (`%LOCALAPPDATA%\hermes` on Windows), or the `profiles/<name>` directory below it while a profile other than the default one is active.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `HERMES_HOME` is unset and the native home directory cannot be located, or if `active_profile` is not a single directory name.
     pub fn default_home() -> Result<PathBuf> {
         let native = if cfg!(windows) {
             files::local_app_data()?.join("hermes")
@@ -85,7 +91,7 @@ impl HermesAdapter {
             return Ok(home.clone());
         }
         let base = home.unwrap_or_else(|| native.clone());
-        // The active profile is recorded in the native home, unless HERMES_HOME lies elsewhere
+        // The active profile is recorded in the native home, unless HERMES_HOME lies elsewhere.
         let root = if base.starts_with(&native) {
             &native
         } else {
@@ -95,6 +101,13 @@ impl HermesAdapter {
         let profile = profile.trim().to_lowercase();
         if profile.is_empty() || profile == "default" {
             return Ok(base);
+        }
+        let mut components = Path::new(&profile).components();
+        if !matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            bail!("invalid Hermes active_profile `{profile}`");
         }
         Ok(base.join("profiles").join(profile))
     }
@@ -193,7 +206,7 @@ impl Source for HermesAdapter {
         let info = Info {
             cwd: cwd.filter(|cwd| !cwd.is_empty()),
             title: title(&snapshot, &lineage)?,
-            created: time::from_unix_millis((started * 1000.0).round() as i64),
+            created: parser::seconds_to_millis(started).and_then(time::from_unix_millis),
         };
         let mut drafts = Vec::new();
         let mut last_model = None;
@@ -244,7 +257,7 @@ impl Adapter for HermesAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let db = self.home.join("state.db");
         if !db.is_file() {
             bail!(
@@ -257,15 +270,19 @@ impl Adapter for HermesAdapter {
             bail!("session creation time `{created}` is not RFC 3339");
         };
         let rows = writer::rows(export.events, blobs)?;
-        // Rows before the last summary are archived the way Hermes archives compacted rows, so Hermes replays from the summary on
+        // Rows before the last summary are archived the way Hermes archives compacted rows, so Hermes replays from the summary on.
         let first_active = rows.iter().rposition(|row| row.summary).unwrap_or(0);
-        let active = (rows.len() - first_active) as i64;
-        let tool_calls: usize = rows[first_active..]
-            .iter()
-            .map(|row| row.tool_calls.len())
-            .sum();
+        let active = i64::try_from(rows.len() - first_active)?;
+        let tool_calls = i64::try_from(
+            rows[first_active..]
+                .iter()
+                .map(|row| row.tool_calls.len())
+                .sum::<usize>(),
+        )?;
         let ended = rows.last().map_or(0.0, |row| row.timestamp);
-        let started = started.with_timezone(&Local).format("%Y%m%d_%H%M%S");
+        let started = TimeZone::system()
+            .to_datetime(started)
+            .strftime("%Y%m%d_%H%M%S");
         let mut connection = sqlite::open_read_write(&db)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = unused_id(&transaction, &started.to_string(), export.seed)?;
@@ -278,10 +295,10 @@ impl Adapter for HermesAdapter {
              VALUES (?1, 'cli', ?2, ?3, 'cli_close', ?4, ?5, ?6, ?7, ?8)",
             params![
                 id,
-                time::unix_millis(created) as f64 / 1000.0,
+                parser::millis_to_seconds(time::unix_millis(created)),
                 ended,
                 active,
-                tool_calls as i64,
+                tool_calls,
                 export.cwd.to_string_lossy(),
                 title,
                 export.models.last().map(|model| model.split().1),
@@ -369,21 +386,26 @@ impl Adapter for HermesAdapter {
     }
 }
 
-// A session followed by the sessions its compressions rotated it into
+// A session followed by the sessions its compressions rotated it into.
 fn lineage(connection: &Connection, root: &str) -> Result<Vec<String>> {
-    let mut lineage = vec![root.to_owned()];
+    let mut current = root.to_owned();
+    let mut seen = HashSet::from([current.clone()]);
+    let mut lineage = vec![current.clone()];
     let mut statement = connection.prepare(CONTINUATION)?;
-    loop {
-        let tip = lineage.last().expect("a lineage starts with its root");
-        let next: Option<String> = statement.query_row([tip], |row| row.get(0)).optional()?;
-        match next {
-            Some(next) if !lineage.contains(&next) => lineage.push(next),
-            _ => return Ok(lineage),
+    while let Some(next) = statement
+        .query_row([current.as_str()], |row| row.get::<_, String>(0))
+        .optional()?
+    {
+        if !seen.insert(next.clone()) {
+            break;
         }
+        current.clone_from(&next);
+        lineage.push(next);
     }
+    Ok(lineage)
 }
 
-// Rotation carries the title over as `title #2`, so the newest session of a lineage with a title names it
+// Rotation carries the title over as `title #2`, so the newest session of a lineage with a title names it.
 fn title(connection: &Connection, lineage: &[String]) -> Result<Option<String>> {
     let mut statement = connection.prepare("SELECT title FROM sessions WHERE id = ?1")?;
     for id in lineage.iter().rev() {
@@ -395,7 +417,7 @@ fn title(connection: &Connection, lineage: &[String]) -> Result<Option<String>> 
     Ok(None)
 }
 
-// The model meta of one session of a lineage: its current model, with the provider of the route its model config names
+// The model meta of one session of a lineage: its current model, with the provider of the route its model config names.
 fn session_model(connection: &Connection, id: &str) -> Result<Option<Value>> {
     let (model, config): (Option<String>, Option<String>) = connection.query_row(
         "SELECT model, model_config FROM sessions WHERE id = ?1",
@@ -418,13 +440,13 @@ fn session_model(connection: &Connection, id: &str) -> Result<Option<Value>> {
     Ok(Some(meta))
 }
 
-// Hermes names sessions after their local start time and a six-character hex suffix
-fn unused_id(transaction: &Transaction, started: &str, seed: Option<Uuid>) -> Result<String> {
+// Hermes names sessions after their local start time and a six-character hex suffix.
+fn unused_id(transaction: &Transaction<'_>, started: &str, seed: Option<Uuid>) -> Result<String> {
     loop {
-        let id = match seed {
-            Some(seed) => format!("{started}_{}", &seed.simple().to_string()[..6]),
-            None => format!("{started}_{}", identifiers::short_hex(6)),
-        };
+        let id = seed.map_or_else(
+            || format!("{started}_{}", identifiers::short_hex(6)),
+            |seed| format!("{started}_{}", &seed.simple().to_string()[..6]),
+        );
         let taken: bool = transaction.query_row(
             "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1)",
             [&id],
@@ -439,8 +461,8 @@ fn unused_id(transaction: &Transaction, started: &str, seed: Option<Uuid>) -> Re
     }
 }
 
-// Titles are unique across Hermes; a numbered `title #2` would flow back and rename the baton session, so a taken title is left out
-fn free_title(transaction: &Transaction, title: &str) -> Result<Option<String>> {
+// Titles are unique across Hermes; a numbered `title #2` would flow back and rename the baton session, so a taken title is left out.
+fn free_title(transaction: &Transaction<'_>, title: &str) -> Result<Option<String>> {
     let taken: bool = transaction.query_row(
         "SELECT EXISTS (SELECT 1 FROM sessions WHERE title = ?1)",
         [title],

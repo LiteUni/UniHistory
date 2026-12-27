@@ -17,7 +17,7 @@ pub(crate) fn resolve_path(path: Option<&Path>, default_db: &Path, name: &str) -
     }
 }
 
-// Build the database aside and link it in whole so the agent never sees half of it
+// Build the database aside and link it in whole so the agent never sees half of it.
 pub(crate) fn publish_new(
     path: &Path,
     fill: impl FnOnce(&mut Connection) -> Result<()>,

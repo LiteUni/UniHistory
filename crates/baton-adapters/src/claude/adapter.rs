@@ -14,17 +14,23 @@ use crate::support::{files, identifiers, program};
 /// Sessions of [Claude Code](https://github.com/anthropics/claude-code): `projects/<project key>/<session uuid>.jsonl` under its configuration directory.
 ///
 /// Records form a tree through `parentUuid`, read along the branch that ends at the last record, including the history before a compaction boundary.
+#[derive(Debug)]
 pub struct ClaudeAdapter {
     root: PathBuf,
 }
 
 impl ClaudeAdapter {
     /// An adapter for the configuration directory `root`.
-    pub fn new(root: PathBuf) -> ClaudeAdapter {
-        ClaudeAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The configuration directory: `CLAUDE_CONFIG_DIR`, or else `~/.claude`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `CLAUDE_CONFIG_DIR` is unset and the user's home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         match files::env_dir("CLAUDE_CONFIG_DIR") {
             Some(root) => Ok(root),
@@ -69,7 +75,7 @@ impl Adapter for ClaudeAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = identifiers::session_v4(export.seed).to_string();
         let cwd = export.cwd.to_string_lossy();
         let path = self

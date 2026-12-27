@@ -3,4 +3,4 @@ mod backup;
 mod parser;
 mod writer;
 
-pub use adapter::RikkahubAdapter;
+pub use self::adapter::RikkahubAdapter;

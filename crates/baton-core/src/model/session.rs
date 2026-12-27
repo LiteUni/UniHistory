@@ -1,8 +1,10 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use crate::{Event, SessionMeta};
 
 /// A unified session loaded from the store.
+#[derive(Debug)]
 pub struct Session {
     /// The session facts and links derived from its records.
     pub meta: SessionMeta,
@@ -11,8 +13,8 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(meta: SessionMeta, events: Vec<Event>) -> Session {
-        let mut session = Session {
+    pub(crate) fn new(meta: SessionMeta, events: Vec<Event>) -> Self {
+        let mut session = Self {
             meta,
             events: Vec::new(),
             index: HashMap::new(),
@@ -23,9 +25,7 @@ impl Session {
 
     pub(crate) fn extend(&mut self, events: Vec<Event>) {
         for event in events {
-            if let std::collections::hash_map::Entry::Vacant(entry) =
-                self.index.entry(event.id.clone())
-            {
+            if let Entry::Vacant(entry) = self.index.entry(event.id.clone()) {
                 entry.insert(self.events.len());
                 self.events.push(event);
             }
@@ -53,11 +53,13 @@ impl Session {
     }
 
     /// The active branch, ending at the latest leaf by timestamp and id.
+    #[must_use]
     pub fn path(&self) -> Vec<&Event> {
         self.leaf().map_or_else(Vec::new, |leaf| self.path_to(leaf))
     }
 
     /// The paths to all leaves other than the active leaf, newest first.
+    #[must_use]
     pub fn branches(&self) -> Vec<Vec<&Event>> {
         let mut leaves = self.leaves();
         leaves.sort_unstable_by(|a, b| (&b.timestamp, &b.id).cmp(&(&a.timestamp, &a.id)));

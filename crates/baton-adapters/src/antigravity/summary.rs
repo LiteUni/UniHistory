@@ -4,14 +4,14 @@ use crate::antigravity::parser::timestamp;
 use crate::support::protobuf::Message;
 use crate::support::uri;
 
-// What Antigravity's summary of a trajectory says about its session
+// What Antigravity's summary of a trajectory says about its session.
 pub(super) struct Summary {
     pub(super) title: Option<String>,
     pub(super) cwd: Option<String>,
     pub(super) created: Option<String>,
 }
 
-// A `CascadeTrajectorySummary`: the title, the workspaces and the creation time
+// A `CascadeTrajectorySummary`: the title, the workspaces and the creation time.
 pub(super) fn summary(bytes: &[u8]) -> Option<Summary> {
     let message = Message::parse(bytes).ok()?;
     let workspace = message
@@ -34,7 +34,7 @@ pub(super) fn summary(bytes: &[u8]) -> Option<Summary> {
     })
 }
 
-// Map entries of conversation ids and summaries, where a later entry for an id replaces an earlier one
+// Map entries of conversation ids and summaries, where a later entry for an id replaces an earlier one.
 pub(super) fn entries(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
     let mut entries = HashMap::new();
     let Ok(map) = Message::parse(bytes) else {

@@ -5,18 +5,18 @@ use serde_json::Value;
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json, unit};
 
-// Structured content is JSON behind this prefix; anything else is plain text
+// Structured content is JSON behind this prefix; anything else is plain text.
 pub(super) const STRUCTURED: &str = "\u{0}json:";
-// What baton writes summaries with, and what Hermes wrote before its compaction prefix
+// What baton writes summaries with, and what Hermes wrote before its compaction prefix.
 pub(super) const LEGACY_SUMMARY: &str = "[CONTEXT SUMMARY]:";
-// Hermes's summary prefix is one line whose wording changes between versions
+// Hermes's summary prefix is one line whose wording changes between versions.
 const SUMMARY_PREFIX: &str = "[CONTEXT COMPACTION";
 const SUMMARY_END: &str =
     "--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---";
 const PRIOR_CONTEXT_END: &str = "[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]";
 const SNAPSHOT: &str = "\n## Historical Task Snapshot\n";
 
-// A `messages` row with its reasoning columns reduced to readable text and opaque details
+// A `messages` row with its reasoning columns reduced to readable text and opaque details.
 pub(super) struct Row {
     pub(super) id: i64,
     pub(super) role: String,
@@ -30,9 +30,34 @@ pub(super) struct Row {
     pub(super) summary: bool,
 }
 
+// Converts epoch seconds to milliseconds when the rounded value fits in `i64`.
+pub(super) fn seconds_to_millis(seconds: f64) -> Option<i64> {
+    let millis = (seconds * 1000.0).round();
+    let limit = 2.0_f64.powi(63);
+    if !millis.is_finite() || !(-limit..limit).contains(&millis) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "millis is finite and strictly within [-2^63, 2^63)"
+    )]
+    Some(millis as i64)
+}
+
+// Converts epoch milliseconds to the floating-point seconds Hermes stores in SQLite.
+pub(super) fn millis_to_seconds(millis: i64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Unix millisecond timestamps fit exactly in f64's 53-bit mantissa"
+    )]
+    let seconds = millis as f64 / 1000.0;
+    seconds
+}
+
 pub(super) fn drafts(row: &Row, blobs: &Blobs) -> Result<Vec<Draft>> {
-    let timestamp =
-        time::from_unix_millis((row.timestamp * 1000.0).round() as i64).unwrap_or_else(time::now);
+    let timestamp = seconds_to_millis(row.timestamp)
+        .and_then(time::from_unix_millis)
+        .unwrap_or_else(time::now);
     let content = content(&row.content, blobs)?;
     let bodies = if row.summary {
         summary_bodies(row, content)?
@@ -119,7 +144,7 @@ fn tool_calls(text: Option<&str>) -> Result<Vec<Body>> {
     Ok(bodies)
 }
 
-// Hermes has no error column; failures show in the tool's JSON envelope or in the effect disposition
+// Hermes has no error column; failures show in the tool's JSON envelope or in the effect disposition.
 fn failed(row: &Row, text: &str) -> bool {
     let disposition = row.effect_disposition.as_deref().unwrap_or_default();
     if ["fail", "error", "deny"]
@@ -141,7 +166,7 @@ fn failed(row: &Row, text: &str) -> bool {
     error || exit
 }
 
-// A summary row in any of the shapes Hermes has written, or the legacy shape baton writes
+// A summary row in any of the shapes Hermes has written, or the legacy shape baton writes.
 fn summary_bodies(row: &Row, content: Content) -> Result<Vec<Body>> {
     let text = content.text.as_str();
     if let Some(summary) = text.strip_prefix(LEGACY_SUMMARY) {
@@ -149,7 +174,7 @@ fn summary_bodies(row: &Row, content: Content) -> Result<Vec<Body>> {
             .into_iter()
             .collect());
     }
-    // A summary merged into a kept row follows that row's own content, which stays as it was
+    // A summary merged into a kept row follows that row's own content, which stays as it was.
     if let Some((before, after)) = text.split_once(PRIOR_CONTEXT_END) {
         let before = before.split_once('\n').map_or("", |(_, rest)| rest);
         let before = Content {
@@ -162,7 +187,7 @@ fn summary_bodies(row: &Row, content: Content) -> Result<Vec<Body>> {
         return Ok(bodies);
     }
     if text.starts_with(SUMMARY_PREFIX) {
-        // A micro-compaction snapshot stands in for one exchange, not for the history before it
+        // A micro-compaction snapshot stands in for one exchange, not for the history before it.
         let snapshot = text
             .split_once('\n')
             .is_some_and(|(_, rest)| rest.starts_with(SNAPSHOT));
@@ -181,7 +206,7 @@ fn summary_bodies(row: &Row, content: Content) -> Result<Vec<Body>> {
     Ok(compaction(text).into_iter().collect())
 }
 
-// The summary after Hermes's prefix line, and the live message that may follow its end marker
+// The summary after Hermes's prefix line, and the live message that may follow its end marker.
 fn prefixed(text: &str) -> (&str, &str) {
     let body = text.split_once('\n').map_or("", |(_, rest)| rest);
     match body.split_once(SUMMARY_END) {

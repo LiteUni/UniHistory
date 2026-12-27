@@ -1,10 +1,10 @@
-// Muse logs keep no image bytes or summaries and mark failed tools only in text, so baton spells them out where Muse replays them verbatim
+// Muse logs keep no image bytes or summaries and mark failed tools only in text, so baton spells them out where Muse replays them verbatim.
 
 use baton_core::Image;
 
 use crate::support::normalize::Content;
 
-// The prompt of a turn baton opens for assistant events that came before any user message
+// The prompt of a turn baton opens for assistant events that came before any user message.
 pub(super) const CONTINUATION: &str = "<baton-continuation/>";
 const SUMMARY_OPEN: &str = "<baton-compaction-summary>\n";
 const SUMMARY_CLOSE: &str = "\n</baton-compaction-summary>";
@@ -22,7 +22,7 @@ pub(super) fn encode(text: &str, images: &[Image]) -> String {
     encode_result(text, images, false)
 }
 
-// Image markers name the blobs baton keeps their bytes in; the error marker comes first because decode strips images from the end
+// Image markers name the blobs baton keeps their bytes in; the error marker comes first because decode strips images from the end.
 pub(super) fn encode_result(text: &str, images: &[Image], is_error: bool) -> String {
     let mut lines = Vec::with_capacity(images.len() + 1 + usize::from(is_error));
     if !text.is_empty() || (images.is_empty() && !is_error) {

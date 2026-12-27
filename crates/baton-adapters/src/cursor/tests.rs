@@ -1,4 +1,4 @@
-// Native stores are built with the crate's own protobuf encoder, shaped like the ones Cursor Agent 2026.03 to 2026.09 and the editor write
+// Native stores are built with the crate's own protobuf encoder, shaped like the ones Cursor Agent 2026.03 to 2026.09 and the editor write.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use crate::cursor::{CursorAdapter, CursorIdeAdapter};
 use crate::support::images;
 use crate::support::protobuf::Encoder;
 
-// Blobs named by their SHA-256, as both stores keep them
+// Blobs named by their SHA-256, as both stores keep them.
 #[derive(Default)]
 struct Graph {
     blobs: Vec<(String, Vec<u8>)>,
@@ -29,12 +29,12 @@ impl Graph {
         id
     }
 
-    fn json(&mut self, message: Value) -> Vec<u8> {
+    fn json(&mut self, message: &Value) -> Vec<u8> {
         self.put(message.to_string().into_bytes())
     }
 }
 
-fn store(root: &Path, id: &str, meta: Value, graph: &Graph) -> PathBuf {
+fn store(root: &Path, id: &str, meta: &Value, graph: &Graph) -> PathBuf {
     let store = root
         .join("chats/632ceb05b38b16cd23391476ee3aa80e")
         .join(id)
@@ -72,30 +72,26 @@ fn bodies(drafts: &[Draft]) -> Vec<Body> {
     drafts.iter().map(|draft| draft.body.clone()).collect()
 }
 
-#[test]
-fn cli_reads_the_model_history_with_times_from_the_turns() {
-    let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::new(dir.path().join("blobs"));
-    let pixels = images::encode(b"pixels");
+fn cli_sample_graph(pixels: &str) -> (Graph, String) {
     let mut graph = Graph::default();
     let messages = [
-        graph.json(json!({"role": "system", "content": "You are an AI coding assistant, powered by Composer."})),
-        graph.json(json!({"role": "user", "content": "<user_info>\nWorkspace Path: /workspace/cursor\n</user_info>"})),
-        graph.json(json!({"role": "user", "content": [
+        graph.json(&json!({"role": "system", "content": "You are an AI coding assistant, powered by Composer."})),
+        graph.json(&json!({"role": "user", "content": "<user_info>\nWorkspace Path: /workspace/cursor\n</user_info>"})),
+        graph.json(&json!({"role": "user", "content": [
             {"type": "text", "text": "<timestamp>Monday, Aug 31, 2026, 8:26 PM (UTC-4)</timestamp>\n<user_query>\nlook at this\n</user_query>"},
             {"type": "image", "image": pixels, "mimeType": "image/png"},
         ], "providerOptions": {"cursor": {"requestId": "request-1"}}})),
-        graph.json(json!({"role": "assistant", "content": [
+        graph.json(&json!({"role": "assistant", "content": [
             {"type": "redacted-reasoning", "data": "sealed", "providerOptions": {"cursor": {"modelName": "composer-2.5"}}},
             {"type": "text", "text": "checking"},
             {"type": "tool-call", "toolCallId": "tool_1", "toolName": "Read", "args": {"path": "card.png"}},
             {"type": "tool-call", "toolCallId": "tool_2", "toolName": "Read", "args": {"path": "tone.wav"}},
         ], "id": "1"})),
-        graph.json(json!({"role": "tool", "id": "tool_1", "content": [{"type": "tool-result", "toolCallId": "tool_1", "toolName": "Read", "result": "Read image file",
+        graph.json(&json!({"role": "tool", "id": "tool_1", "content": [{"type": "tool-result", "toolCallId": "tool_1", "toolName": "Read", "result": "Read image file",
             "experimental_content": [{"type": "text", "text": "Read image file"}, {"type": "image", "data": pixels, "mimeType": "image/png"}]}]})),
-        graph.json(json!({"role": "tool", "id": "tool_2", "content": [{"type": "tool-result", "toolCallId": "tool_2", "toolName": "Read", "result": "Error: binary file"}],
+        graph.json(&json!({"role": "tool", "id": "tool_2", "content": [{"type": "tool-result", "toolCallId": "tool_2", "toolName": "Read", "result": "Error: binary file"}],
             "providerOptions": {"cursor": {"highLevelToolCallResult": {"isError": true}}}})),
-        graph.json(json!({"role": "assistant", "content": [{"type": "text", "text": "done"}], "id": "1"})),
+        graph.json(&json!({"role": "assistant", "content": [{"type": "text", "text": "done"}], "id": "1"})),
     ];
     let user = graph.put(
         Encoder::default()
@@ -140,13 +136,21 @@ fn cli_reads_the_model_history_with_times_from_the_turns() {
             .varint(26, 1_788_222_396_000)
             .finish(),
     );
-    let root = base16ct::lower::encode_string(&root);
+    (graph, base16ct::lower::encode_string(&root))
+}
+
+#[test]
+fn cli_reads_the_model_history_with_times_from_the_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::new(dir.path().join("blobs"));
+    let pixels = images::encode(b"pixels");
+    let (graph, root) = cli_sample_graph(&pixels);
     let id = "760c3e81-113f-4000-aae9-fbfcefc67ce7";
     let meta = json!({"agentId": id, "latestRootBlobId": root, "name": "New Agent", "createdAt": 1_788_222_396_428_i64, "mode": "auto-run"});
-    store(&dir.path().join("cursor"), id, meta, &graph);
+    store(&dir.path().join("cursor"), id, &meta, &graph);
     let child = "0b9f1f2e-5d6c-4c1a-9a51-3f1e8f0a7c11";
     let meta = json!({"agentId": child, "latestRootBlobId": root, "name": "Explore", "subagentInfo": {"parentAgentId": id}});
-    store(&dir.path().join("cursor"), child, meta, &graph);
+    store(&dir.path().join("cursor"), child, &meta, &graph);
 
     let adapter = CursorAdapter::new(dir.path().join("cursor"));
     let sessions = adapter.discover(None).unwrap();
@@ -236,7 +240,7 @@ fn ide_database(user_data: &Path) -> Connection {
     connection
 }
 
-fn header(connection: &Connection, composer: &str, workspace: &str, subagent: bool, value: Value) {
+fn header(connection: &Connection, composer: &str, workspace: &str, subagent: bool, value: &Value) {
     connection
         .execute(
             "INSERT INTO composerHeaders (composerId, workspaceId, createdAt, lastUpdatedAt, isArchived, isSubagent, recency, value)
@@ -255,6 +259,37 @@ fn put(connection: &Connection, key: &str, value: &Value) {
         .unwrap();
 }
 
+fn copy_cli_blobs(connection: &Connection, store_path: &Path) -> Vec<u8> {
+    let store = Connection::open(store_path).unwrap();
+    let meta: String = store
+        .query_row("SELECT value FROM meta", [], |row| row.get(0))
+        .unwrap();
+    let meta: Value = serde_json::from_slice(&base16ct::lower::decode_vec(meta).unwrap()).unwrap();
+    let root: Vec<u8> = store
+        .query_row(
+            "SELECT data FROM blobs WHERE id = ?1",
+            [meta["latestRootBlobId"].as_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut statement = store.prepare("SELECT id, data FROM blobs").unwrap();
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap();
+    for row in rows {
+        let (id, data) = row.unwrap();
+        connection
+            .execute(
+                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                params![format!("agentKv:blob:{id}"), data],
+            )
+            .unwrap();
+    }
+    root
+}
+
 #[test]
 fn ide_reads_agent_chats_through_the_graph_cursor_agent_keeps() {
     let dir = tempfile::tempdir().unwrap();
@@ -264,37 +299,6 @@ fn ide_reads_agent_chats_through_the_graph_cursor_agent_keeps() {
         blob: blobs.put(b"pixels").unwrap(),
         mime: "image/png".into(),
     };
-    let written = write(
-        &cli,
-        &blobs,
-        vec![
-            Body::User(User {
-                text: "look".into(),
-                images: vec![image.clone()],
-            }),
-            Body::Assistant(Assistant {
-                text: "reading".into(),
-            }),
-            Body::ToolCall(ToolCall {
-                call_id: "call_1".into(),
-                name: "Read".into(),
-                input: json!({"path": "a"}),
-            }),
-            Body::ToolResult(ToolResult {
-                call_id: "call_1".into(),
-                text: "body".into(),
-                images: vec![],
-                is_error: false,
-            }),
-            Body::Compaction(Compaction {
-                summary: "so far".into(),
-            }),
-            Body::User(User {
-                text: "next".into(),
-                images: vec![],
-            }),
-        ],
-    );
     let expected = vec![
         Body::User(User {
             text: "look".into(),
@@ -322,36 +326,10 @@ fn ide_reads_agent_chats_through_the_graph_cursor_agent_keeps() {
             images: vec![],
         }),
     ];
-    let store = Connection::open(&written.path).unwrap();
-    let meta: String = store
-        .query_row("SELECT value FROM meta", [], |row| row.get(0))
-        .unwrap();
-    let meta: Value = serde_json::from_slice(&base16ct::lower::decode_vec(meta).unwrap()).unwrap();
-    let root: Vec<u8> = store
-        .query_row(
-            "SELECT data FROM blobs WHERE id = ?1",
-            [meta["latestRootBlobId"].as_str().unwrap()],
-            |row| row.get(0),
-        )
-        .unwrap();
-
+    let written = write(&cli, &blobs, expected.clone());
     let user_data = dir.path().join("Cursor");
     let connection = ide_database(&user_data);
-    let mut statement = store.prepare("SELECT id, data FROM blobs").unwrap();
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })
-        .unwrap();
-    for row in rows {
-        let (id, data) = row.unwrap();
-        connection
-            .execute(
-                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
-                params![format!("agentKv:blob:{id}"), data],
-            )
-            .unwrap();
-    }
+    let root = copy_cli_blobs(&connection, &written.path);
     let composer = "4f0c2b1e-8d7a-4c3b-9e6f-1a2b3c4d5e6f";
     let state = format!("~{}", images::encode(&root));
     put(
@@ -360,13 +338,13 @@ fn ide_reads_agent_chats_through_the_graph_cursor_agent_keeps() {
         &json!({"_v": 17, "composerId": composer, "name": "IDE chat", "isNAL": true, "conversationState": state}),
     );
     let claimed = json!({"type": "head", "composerId": composer, "name": "IDE chat", "workspaceIdentifier": {"id": "ws-1", "uri": {"fsPath": "/elsewhere"}}});
-    header(&connection, composer, "ws-1", false, claimed);
+    header(&connection, composer, "ws-1", false, &claimed);
     header(
         &connection,
         "child",
         "ws-1",
         true,
-        json!({"name": "Subagent"}),
+        &json!({"name": "Subagent"}),
     );
     let workspace = user_data.join("User/workspaceStorage/ws-1");
     fs::create_dir_all(&workspace).unwrap();
@@ -437,10 +415,10 @@ fn ide_reads_older_chats_from_their_bubbles() {
     put(
         &connection,
         &format!("composerData:{composer}"),
-        &json!({"_v": 10, "composerId": composer, "createdAt": 1767225600000_i64, "fullConversationHeadersOnly": headers}),
+        &json!({"_v": 10, "composerId": composer, "createdAt": 1_767_225_600_000_i64, "fullConversationHeadersOnly": headers}),
     );
     let value = json!({"name": "Old chat", "workspaceIdentifier": {"id": "ws-2", "uri": {"fsPath": "/workspace/old"}}});
-    header(&connection, composer, "ws-2", false, value);
+    header(&connection, composer, "ws-2", false, &value);
 
     let adapter = CursorIdeAdapter::new(user_data);
     let sessions = adapter.discover(None).unwrap();

@@ -12,22 +12,22 @@ use serde_json::{Value, json};
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// Reads the main agent's journal of a Kimi Code session, a flat stream whose order is the conversation
+// Reads the main agent's journal of a Kimi Code session, a flat stream whose order is the conversation.
 pub(super) struct WireParser<'a> {
     blobs: &'a Blobs,
-    // Kimi keeps large images as files here, referred to as `blobref:<mime>;<hash>`
+    // Kimi keeps large images as files here, referred to as `blobref:<mime>;<hash>`.
     blob_dir: PathBuf,
-    // Whether the parser continues an earlier read, which never saw the turns before the cursor
+    // Whether the parser continues an earlier read, which never saw the turns before the cursor.
     continuing: bool,
     last: Option<String>,
     model: Option<String>,
-    // The node before each user turn, so an undo can return to it
+    // The node before each user turn, so an undo can return to it.
     turns: Vec<(Option<String>, Option<String>)>,
 }
 
 impl<'a> WireParser<'a> {
-    pub(super) fn new(blobs: &'a Blobs, blob_dir: PathBuf, leaf: Option<&str>) -> WireParser<'a> {
-        WireParser {
+    pub(super) fn new(blobs: &'a Blobs, blob_dir: PathBuf, leaf: Option<&str>) -> Self {
+        Self {
             blobs,
             blob_dir,
             continuing: leaf.is_some(),
@@ -54,9 +54,9 @@ impl<'a> WireParser<'a> {
             "context.append_message" => self.message(&record["message"])?,
             "context.append_loop_event" => self.loop_event(&record["event"])?,
             "context.apply_compaction" => {
-                // An undo never reaches back across a compaction
+                // An undo never reaches back across a compaction.
                 self.turns.clear();
-                // Older journals stored the summary as a message
+                // Older journals stored the summary as a message.
                 let summary = json::string(&record["summary"])
                     .or_else(|| json::string(&record["contextSummary"]))
                     .unwrap_or_else(|| {
@@ -76,7 +76,7 @@ impl<'a> WireParser<'a> {
 
     fn message(&mut self, message: &Value) -> Result<Vec<Body>> {
         let bodies = match message["role"].as_str().unwrap_or_default() {
-            // Other origins are messages the runtime injected
+            // Other origins are messages the runtime injected.
             "user" if typed(&message["origin"]) => {
                 self.turns.push((self.last.clone(), self.model.clone()));
                 normalize::user(self.content(&message["content"])?)
@@ -171,6 +171,12 @@ impl<'a> WireParser<'a> {
             return Ok(None);
         }
         let path = self.blob_dir.join(hash);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.file_type().is_file() => return Ok(None),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        }
         match fs::read(&path) {
             Ok(bytes) => images::store(self.blobs, mime, &bytes).map(Some),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -178,7 +184,7 @@ impl<'a> WireParser<'a> {
         }
     }
 
-    // Removes the last `count` user turns with everything after them, as Kimi's undo does
+    // Removes the last `count` user turns with everything after them, as Kimi's undo does.
     fn undo(&mut self, count: u64) -> Line {
         for _ in 0..count {
             match self.turns.pop() {
@@ -186,7 +192,7 @@ impl<'a> WireParser<'a> {
                     self.last = before;
                     self.model = model;
                 }
-                // An incremental read never saw the turns it would have to undo
+                // An incremental read never saw the turns it would have to undo.
                 None if self.continuing => return Line::Restart,
                 None => break,
             }
@@ -195,7 +201,7 @@ impl<'a> WireParser<'a> {
     }
 }
 
-// Messages the user typed, including slash commands they ran
+// Messages the user typed, including slash commands they ran.
 fn typed(origin: &Value) -> bool {
     match origin["kind"].as_str() {
         None | Some("user") => true,
@@ -205,7 +211,7 @@ fn typed(origin: &Value) -> bool {
 }
 
 fn parts(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 fn assistant_part(part: &Value) -> Option<Body> {
@@ -219,7 +225,7 @@ fn assistant_part(part: &Value) -> Option<Body> {
     }
 }
 
-// The model sees a tool's note after its output
+// The model sees a tool's note after its output.
 fn result(call_id: &Value, mut content: Content, note: &Value, is_error: bool) -> Result<Body> {
     if let Some(note) = json::string(note) {
         content.text.push('\n');
@@ -234,23 +240,23 @@ fn result(call_id: &Value, mut content: Content, note: &Value, is_error: bool) -
 }
 
 impl Parser for WireParser<'_> {
-    fn line(&mut self, offset: u64, record: Value) -> Result<Line> {
-        if record["type"] == "context.undo" {
-            return Ok(self.undo(record["count"].as_u64().unwrap_or(1)));
+    fn line(&mut self, offset: u64, value: Value) -> Result<Line> {
+        if value["type"] == "context.undo" {
+            return Ok(self.undo(value["count"].as_u64().unwrap_or(1)));
         }
-        let bodies = self.bodies(&record)?;
+        let bodies = self.bodies(&value)?;
         if bodies.is_empty() {
             return Ok(Line::Skip);
         }
-        let timestamp = record["time"]
+        let timestamp = value["time"]
             .as_i64()
             .and_then(time::from_unix_millis)
             .unwrap_or_else(time::now);
-        // Records have no ids, so their byte offsets stand in
+        // Records have no ids, so their byte offsets stand in.
         let id = offset.to_string();
         let parent = self.last.replace(id.clone());
-        let native_entry_id = json::string(&record["message"]["id"])
-            .or_else(|| json::string(&record["event"]["uuid"]));
+        let native_entry_id =
+            json::string(&value["message"]["id"]).or_else(|| json::string(&value["event"]["uuid"]));
         let mut drafts = Vec::with_capacity(bodies.len());
         for body in bodies {
             drafts.push(Draft {
@@ -267,7 +273,7 @@ impl Parser for WireParser<'_> {
         }))
     }
 
-    // The session facts live in `state.json`, which the adapter reads
+    // The session facts live in `state.json`, which the adapter reads.
     fn finish(self) -> Info {
         Info::default()
     }

@@ -9,9 +9,9 @@ use crate::support::model::provider_and_id;
 use crate::support::tool_order::{self, Placement, ToolOrder};
 use crate::support::unit::{self, Unit};
 
-// OpenCode 2 drops assistant messages without a completion time on import
+// OpenCode 2 drops assistant messages without a completion time on import.
 pub(in crate::opencode) fn write(
-    export: &Export,
+    export: &Export<'_>,
     session_id: &str,
     blobs: &Blobs,
 ) -> Result<Value> {
@@ -55,7 +55,7 @@ pub(in crate::opencode) fn write(
                 messages.push(assistant(
                     &mut ids,
                     millis,
-                    content,
+                    &content,
                     export.models.at(run[0]),
                 ));
                 calls.assistant(&run);
@@ -79,7 +79,7 @@ pub(in crate::opencode) fn write(
                     messages.push(assistant(
                         &mut ids,
                         millis,
-                        vec![tool],
+                        &[tool],
                         export.models.at(event),
                     ));
                 }
@@ -121,7 +121,7 @@ pub(in crate::opencode) fn write(
 fn assistant(
     ids: &mut AscendingIds,
     millis: i64,
-    content: Vec<Value>,
+    content: &[Value],
     model: Option<Model<'_>>,
 ) -> Value {
     let (provider, model) = provider_and_id(model);
@@ -137,7 +137,7 @@ fn assistant(
     })
 }
 
-// A completed tool needs at least one content block, so its text block is written even when empty
+// A completed tool needs at least one content block, so its text block is written even when empty.
 fn settle(
     tool: &mut Value,
     event: &Event,

@@ -12,13 +12,13 @@ use crate::support::{files, identifiers, images, json};
 
 const TITLE_SLOT: usize = 256;
 
-// Builds a pi or Oh My Pi journal: a linear chain of entries with random 8 digit hex ids
+// Builds a pi or Oh My Pi journal: a linear chain of entries with random 8-digit hex ids.
 pub(super) struct JournalWriter<'a> {
     blobs: &'a Blobs,
     models: &'a Models<'a>,
     is_omp: bool,
     last_model: Option<(&'a str, &'a str)>,
-    // Oh My Pi references images stored in this directory by hash; pi inlines them
+    // Oh My Pi references images stored in this directory by hash; pi inlines them.
     blob_dir: Option<PathBuf>,
     out: String,
     parent: Option<String>,
@@ -32,8 +32,8 @@ impl<'a> JournalWriter<'a> {
         blob_dir: Option<PathBuf>,
         models: &'a Models<'a>,
         is_omp: bool,
-    ) -> JournalWriter<'a> {
-        JournalWriter {
+    ) -> Self {
+        Self {
             blobs,
             models,
             is_omp,
@@ -89,7 +89,7 @@ impl<'a> JournalWriter<'a> {
                     self.push_message(event, message);
                 }
                 Unit::Compaction(event, summary) => {
-                    // Keeping no entries before the summary matches how every other format resumes after compaction
+                    // Keeping no entries before the summary matches how every other format resumes after compaction.
                     let id = self.next_id();
                     let entry = json!({"type": "compaction", "summary": summary, "firstKeptEntryId": id, "tokensBefore": 0});
                     self.push_entry(id, &event.timestamp, entry);
@@ -217,7 +217,7 @@ impl<'a> JournalWriter<'a> {
     }
 }
 
-// Oh My Pi's first line: a title record padded to exactly 256 bytes so the title can be rewritten in place
+// Oh My Pi's first line: a title record padded to exactly 256 bytes so the title can be rewritten in place.
 pub(super) fn title_slot(title: &str, updated: &str) -> String {
     let record = |title: &str, pad: usize| {
         let mut value = json!({"type": "title", "v": 1, "title": title, "updatedAt": updated, "pad": " ".repeat(pad)});
@@ -226,7 +226,11 @@ pub(super) fn title_slot(title: &str, updated: &str) -> String {
         }
         format!("{value}\n")
     };
-    let mut chars: Vec<char> = title.chars().collect();
+    let mut end = title.len().min(TITLE_SLOT);
+    while !title.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut chars: Vec<char> = title[..end].chars().collect();
     while record(&chars.iter().collect::<String>(), 0).len() > TITLE_SLOT {
         chars.pop();
     }

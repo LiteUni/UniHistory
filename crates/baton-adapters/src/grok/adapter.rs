@@ -14,23 +14,29 @@ use crate::grok::{bucket, parser};
 use crate::support::model::UNKNOWN;
 use crate::support::{files, identifiers, json, program};
 
-// Directory names of sessions are at most this long on common file systems
+// Directory names of sessions are at most this long on common file systems.
 const NAME_MAX: usize = 255;
 
 /// Sessions of [Grok Build](https://github.com/xai-org/grok-build): `sessions/<encoded cwd>/<session uuid>/` under its home directory, an ACP update log `updates.jsonl` with the session's facts in `summary.json`.
 ///
 /// A rewind marker in the log takes the conversation back to an earlier prompt; subagent and other hidden sessions stay out.
+#[derive(Debug)]
 pub struct GrokAdapter {
     root: PathBuf,
 }
 
 impl GrokAdapter {
     /// An adapter for the Grok home directory `root`.
-    pub fn new(root: PathBuf) -> GrokAdapter {
-        GrokAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The Grok home directory: `GROK_HOME`, or else `~/.grok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `GROK_HOME` is unset and the home directory cannot be located.
     pub fn default_root() -> Result<PathBuf> {
         match files::env_dir("GROK_HOME") {
             Some(root) => Ok(root),
@@ -38,7 +44,7 @@ impl GrokAdapter {
         }
     }
 
-    // Grok writes `summary.json` last, so a session directory without one is unfinished
+    // Grok writes `summary.json` last, so a session directory without one is unfinished.
     fn probe(updates: &Path) -> Result<Option<NativeSession>> {
         let Some(dir) = updates.parent() else {
             return Ok(None);
@@ -49,12 +55,11 @@ impl GrokAdapter {
         let Ok(summary) = serde_json::from_slice::<Value>(&summary) else {
             return Ok(None);
         };
-        let hidden = match summary["hidden"].as_bool() {
-            Some(hidden) => hidden,
-            None => summary["session_kind"]
+        let hidden = summary["hidden"].as_bool().unwrap_or_else(|| {
+            summary["session_kind"]
                 .as_str()
-                .is_some_and(|kind| kind.starts_with("subagent")),
-        };
+                .is_some_and(|kind| kind.starts_with("subagent"))
+        });
         let Some(id) = json::string(&summary["info"]["id"]) else {
             return Ok(None);
         };
@@ -78,7 +83,7 @@ impl Source for GrokAdapter {
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
         if root.is_file() {
-            return Ok(GrokAdapter::probe(root)?.into_iter().collect());
+            return Ok(Self::probe(root)?.into_iter().collect());
         }
         let mut sessions = Vec::new();
         for bucket in files::read_dir(&root.join("sessions"))? {
@@ -89,7 +94,7 @@ impl Source for GrokAdapter {
                 let hidden = dir
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-                if !hidden && let Some(session) = GrokAdapter::probe(&dir.join("updates.jsonl"))? {
+                if !hidden && let Some(session) = Self::probe(&dir.join("updates.jsonl"))? {
                     sessions.push(session);
                 }
             }
@@ -128,14 +133,17 @@ impl Adapter for GrokAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
-        let id = identifiers::session_v7(export.seed, time::unix_millis(export.created) as u64)
-            .to_string();
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
+        let id = identifiers::session_v7(
+            export.seed,
+            time::unix_millis(export.created).cast_unsigned(),
+        )
+        .to_string();
         let cwd = export.cwd.to_string_lossy().into_owned();
         let mut writer = UpdateWriter::new(blobs, &id, export.models);
         writer.push_events(export.events)?;
         let mut name = bucket::name(&cwd);
-        let hashed = name.len() > NAME_MAX;
+        let hashed = name.len() > NAME_MAX || matches!(name.as_str(), "." | "..");
         if hashed {
             name = bucket::hashed(&cwd);
         }
@@ -148,22 +156,22 @@ impl Adapter for GrokAdapter {
         let dir = bucket.join(&id);
         let updates = dir.join("updates.jsonl");
         let lines = writer.lines();
-        let updated = export
+        let updated_at = export
             .events
             .last()
             .map_or(export.created, |event| &event.timestamp);
-        // Without the chat format version Grok starts the resumed model from an empty context
+        // Without the chat format version Grok starts the resumed model from an empty context.
         let mut summary = json!({
             "info": {"id": id, "cwd": cwd},
             "session_summary": export.title.unwrap_or_default(),
             "created_at": export.created,
-            "updated_at": updated,
-            "last_active_at": updated,
+            "updated_at": updated_at,
+            "last_active_at": updated_at,
             "num_messages": lines,
             "current_model_id": export.models.last().map_or(UNKNOWN, |model| model.split().1),
             "chat_format_version": 1,
         });
-        // A manual title is never replaced by the one Grok generates
+        // A manual title is never replaced by the one Grok generates.
         if let Some(title) = export.title {
             summary["generated_title"] = json!(title);
             summary["title_is_manual"] = json!(true);

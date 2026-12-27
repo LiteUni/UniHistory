@@ -31,13 +31,13 @@ pub(crate) fn event(output: &mut impl Write, event: &Event) -> io::Result<()> {
     }
 }
 
-// A timestamp down to the minute, like 2026-01-01 08:30
+// A timestamp down to the minute, like 2026-01-01 08:30.
 pub(crate) fn minute(timestamp: &str) -> String {
     let minute: String = timestamp.chars().take(16).collect();
     minute.replace('T', " ")
 }
 
-// The first 120 characters, with whitespace collapsed
+// The first 120 characters, with whitespace collapsed.
 pub(crate) fn snippet(body: &str) -> String {
     let window: String = body.chars().take(120).collect();
 

@@ -1,11 +1,11 @@
-// The protobuf wire format, read and written without schemas because Antigravity and Cursor publish none
+// The protobuf wire format, read and written without schemas because Antigravity and Cursor publish none.
 
 use std::str;
 
 use anyhow::{Context, Result, bail};
 
-// A field as the wire stores it; nested messages, strings and packed repeated fields are all bytes
-#[derive(Clone, Copy, Debug, PartialEq)]
+// A field as the wire stores it; nested messages, strings, and packed repeated fields are all bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Value<'a> {
     Varint(u64),
     Fixed64(u64),
@@ -13,14 +13,14 @@ pub(crate) enum Value<'a> {
     Fixed32(u32),
 }
 
-// The fields of one message in wire order, a repeated field once per element
+// The fields of one message in wire order, a repeated field once per element.
 #[derive(Debug)]
 pub(crate) struct Message<'a> {
     fields: Vec<(u32, Value<'a>)>,
 }
 
 impl<'a> Message<'a> {
-    pub(crate) fn parse(mut bytes: &'a [u8]) -> Result<Message<'a>> {
+    pub(crate) fn parse(mut bytes: &'a [u8]) -> Result<Self> {
         let mut fields = Vec::new();
         while !bytes.is_empty() {
             let key = varint(&mut bytes)?;
@@ -37,10 +37,10 @@ impl<'a> Message<'a> {
             };
             fields.push((number, value));
         }
-        Ok(Message { fields })
+        Ok(Self { fields })
     }
 
-    // A later occurrence of a singular field overrides earlier ones
+    // A later occurrence of a singular field overrides earlier ones.
     fn last(&self, number: u32) -> Option<Value<'a>> {
         self.fields
             .iter()
@@ -67,8 +67,8 @@ impl<'a> Message<'a> {
         str::from_utf8(self.bytes(number)?).ok()
     }
 
-    pub(crate) fn message(&self, number: u32) -> Option<Message<'a>> {
-        Message::parse(self.bytes(number)?).ok()
+    pub(crate) fn message(&self, number: u32) -> Option<Self> {
+        Self::parse(self.bytes(number)?).ok()
     }
 
     pub(crate) fn repeated(&self, number: u32) -> impl Iterator<Item = &'a [u8]> + '_ {
@@ -82,7 +82,7 @@ impl<'a> Message<'a> {
 }
 
 fn varint(bytes: &mut &[u8]) -> Result<u64> {
-    let mut value = 0u64;
+    let mut value = 0_u64;
     for shift in (0..64).step_by(7) {
         let (&byte, rest) = bytes.split_first().context("truncated protobuf varint")?;
         *bytes = rest;
@@ -103,31 +103,35 @@ fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Result<&'a [u8]> {
     Ok(taken)
 }
 
-// Builds a message field by field, in the order the fields are added
+// Builds a message field by field, in the order the fields are added.
 #[derive(Default)]
 pub(crate) struct Encoder {
     bytes: Vec<u8>,
 }
 
 impl Encoder {
-    pub(crate) fn varint(mut self, number: u32, value: u64) -> Encoder {
+    pub(crate) fn varint(mut self, number: u32, value: u64) -> Self {
         self.key(number, 0);
         self.put_varint(value);
         self
     }
 
-    pub(crate) fn bytes(mut self, number: u32, value: &[u8]) -> Encoder {
+    pub(crate) fn bytes(mut self, number: u32, value: &[u8]) -> Self {
         self.key(number, 2);
         self.put_varint(value.len() as u64);
         self.bytes.extend_from_slice(value);
         self
     }
 
-    pub(crate) fn string(self, number: u32, value: &str) -> Encoder {
+    pub(crate) fn string(self, number: u32, value: &str) -> Self {
         self.bytes(number, value.as_bytes())
     }
 
-    pub(crate) fn message(self, number: u32, value: Encoder) -> Encoder {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "builder methods consume child encoders in fluent chains"
+    )]
+    pub(crate) fn message(self, number: u32, value: Self) -> Self {
         self.bytes(number, &value.bytes)
     }
 
@@ -141,16 +145,18 @@ impl Encoder {
 
     fn put_varint(&mut self, mut value: u64) {
         while value >= 0x80 {
-            self.bytes.push((value as u8 & 0x7f) | 0x80);
+            let chunk = u8::try_from(value & 0x7f).expect("masked to 7 bits");
+            self.bytes.push(chunk | 0x80);
             value >>= 7;
         }
-        self.bytes.push(value as u8);
+        self.bytes
+            .push(u8::try_from(value).expect("remaining value fits in 7 bits"));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Encoder, Message};
 
     #[test]
     fn encoded_messages_parse_back() {

@@ -41,19 +41,19 @@ pub(super) fn databases<'a>(
     Ok((root, dbs))
 }
 
-// Step types of the Cortex trajectory a conversation database stores
+// Step types of the Cortex trajectory a conversation database stores.
 pub(super) const USER_INPUT: u64 = 14;
 pub(super) const PLANNER_RESPONSE: u64 = 15;
 pub(super) const GENERIC: u64 = 132;
 const MCP_TOOL: u64 = 38;
-// Built-in tools that newer stores keep as typed steps instead of wrapping them in a generic one
+// Built-in tools that newer stores keep as typed steps instead of wrapping them in a generic one.
 const TOOL_STEPS: [u64; 8] = [7, 8, 9, 21, 25, 86, 112, 128];
 pub(super) const DONE: u64 = 3;
 pub(super) const ERROR: u64 = 7;
-// Legacy images and the flag of a compaction summary
+// Legacy images and the flag of a compaction summary.
 pub(super) const BATON_FIELD: u32 = 47728;
 
-// What a conversation database says about its session, besides its steps
+// What a conversation database says about its session, besides its steps.
 pub(super) struct Conversation {
     pub(super) drafts: Vec<Draft>,
     pub(super) created: Option<String>,
@@ -85,10 +85,10 @@ pub(super) fn read(connection: &Connection, blobs: &Blobs) -> Result<Conversatio
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let index: i64 = row.get(0)?;
-        let status: u64 = row.get::<_, i64>(1)? as u64;
+        let status = row.get::<_, i64>(1)?.cast_unsigned();
         let column: Option<Vec<u8>> = row.get(2)?;
         let payload: Vec<u8> = row.get::<_, Option<Vec<u8>>>(3)?.unwrap_or_default();
-        // A step that does not decode is one baton does not know, and is skipped like one
+        // A step that does not decode is one baton does not know, and is skipped like one.
         if let Ok(step) = Message::parse(&payload) {
             reader.step(index, status, column.as_deref(), &step)?;
         }
@@ -100,19 +100,19 @@ pub(super) fn read(connection: &Connection, blobs: &Blobs) -> Result<Conversatio
     })
 }
 
-// A trajectory stores times as protobuf timestamps: seconds and nanoseconds
-pub(super) fn timestamp(message: &Message) -> Option<String> {
-    let seconds = message.varint(1)? as i64;
-    let nanos = message.varint(2).unwrap_or_default() as i64;
+// A trajectory stores times as protobuf timestamps: seconds and nanoseconds.
+pub(super) fn timestamp(message: &Message<'_>) -> Option<String> {
+    let seconds = message.varint(1)?.cast_signed();
+    let nanos = message.varint(2).unwrap_or_default().cast_signed();
     time::from_unix_millis(seconds * 1000 + nanos / 1_000_000)
 }
 
 struct StepReader<'a> {
     blobs: &'a Blobs,
-    // Calls without a result yet, which results that do not name their call answer in order
+    // Calls without a result yet, which results that do not name their call answer in order.
     pending: VecDeque<String>,
     emitted: HashSet<String>,
-    // The time of the previous step, for steps that do not record one
+    // The time of the previous step, for steps that do not record one.
     timestamp: String,
     drafts: Vec<Draft>,
 }
@@ -123,7 +123,7 @@ impl StepReader<'_> {
         index: i64,
         status: u64,
         column: Option<&[u8]>,
-        step: &Message,
+        step: &Message<'_>,
     ) -> Result<()> {
         let metadata = step
             .message(5)
@@ -141,8 +141,7 @@ impl StepReader<'_> {
             USER_INPUT => self.user(step.message(19), baton.as_ref())?,
             PLANNER_RESPONSE => step
                 .message(20)
-                .map(|planner| self.planner(&planner))
-                .unwrap_or_default(),
+                .map_or_else(Vec::new, |planner| self.planner(&planner)),
             GENERIC => {
                 let result = step.message(140).and_then(|generic| generic.message(2));
                 let named = result.as_ref().and_then(linked_call);
@@ -208,8 +207,8 @@ impl StepReader<'_> {
         Ok(())
     }
 
-    // baton marks the summaries it writes as user input
-    fn user(&self, input: Option<Message>, baton: Option<&Message>) -> Result<Vec<Body>> {
+    // baton marks the summaries it writes as user input.
+    fn user(&self, input: Option<Message<'_>>, baton: Option<&Message<'_>>) -> Result<Vec<Body>> {
         let Some(input) = input else {
             return Ok(Vec::new());
         };
@@ -217,13 +216,15 @@ impl StepReader<'_> {
             .into_iter()
             .flatten()
             .find(|text| !text.is_empty())
-            .map(String::from)
-            .unwrap_or_else(|| {
-                input
-                    .repeated(3)
-                    .filter_map(|item| Message::parse(item).ok()?.string(1).map(String::from))
-                    .collect()
-            });
+            .map_or_else(
+                || {
+                    input
+                        .repeated(3)
+                        .filter_map(|item| Message::parse(item).ok()?.string(1).map(String::from))
+                        .collect()
+                },
+                String::from,
+            );
         if baton.is_some_and(|baton| baton.varint(2) == Some(1)) {
             return Ok(vec![Body::Compaction(Compaction { summary: text })]);
         }
@@ -239,7 +240,7 @@ impl StepReader<'_> {
         Ok(normalize::user(content).into_iter().collect())
     }
 
-    fn planner(&mut self, planner: &Message) -> Vec<Body> {
+    fn planner(&mut self, planner: &Message<'_>) -> Vec<Body> {
         let mut bodies = Vec::new();
         let thoughtful = [3, 4, 14, 16]
             .iter()
@@ -268,12 +269,15 @@ impl StepReader<'_> {
         bodies
     }
 
-    fn call(&mut self, call: &Message) -> Option<Body> {
+    fn call(&mut self, call: &Message<'_>) -> Option<Body> {
         let id = call.string(1).filter(|id| !id.is_empty())?.to_owned();
-        let input = match call.string(3).filter(|arguments| !arguments.is_empty()) {
-            Some(arguments) => normalize::arguments(&Value::from(arguments)),
-            None => serde_json::json!({}),
-        };
+        let input = call
+            .string(3)
+            .filter(|arguments| !arguments.is_empty())
+            .map_or_else(
+                || serde_json::json!({}),
+                |arguments| normalize::arguments(&Value::from(arguments)),
+            );
         self.pending.push_back(id.clone());
         self.emitted.insert(id.clone());
         Some(Body::ToolCall(ToolCall {
@@ -283,7 +287,7 @@ impl StepReader<'_> {
         }))
     }
 
-    // A result that does not say which call it answers answers the oldest one still waiting
+    // A result that does not say which call it answers answers the oldest one still waiting.
     fn result(
         &mut self,
         call: Option<String>,
@@ -309,7 +313,7 @@ impl StepReader<'_> {
         })]
     }
 
-    fn baton_images(&self, baton: Option<&Message>) -> Result<Vec<Image>> {
+    fn baton_images(&self, baton: Option<&Message<'_>>) -> Result<Vec<Image>> {
         let mut found = Vec::new();
         for image in baton.into_iter().flat_map(|baton| baton.repeated(1)) {
             let image = Message::parse(image)?;
@@ -320,7 +324,11 @@ impl StepReader<'_> {
         Ok(found)
     }
 
-    fn merge_baton_images(&self, attached: &mut Vec<Image>, baton: Option<&Message>) -> Result<()> {
+    fn merge_baton_images(
+        &self,
+        attached: &mut Vec<Image>,
+        baton: Option<&Message<'_>>,
+    ) -> Result<()> {
         let mut matched = vec![false; attached.len()];
         for image in self.baton_images(baton)? {
             if let Some(index) = attached
@@ -336,7 +344,7 @@ impl StepReader<'_> {
         Ok(())
     }
 
-    fn image_data(&self, image: &Message) -> Result<Option<Image>> {
+    fn image_data(&self, image: &Message<'_>) -> Result<Option<Image>> {
         let Some(mime) = image.string(2).filter(|mime| mime.starts_with("image/")) else {
             return Ok(None);
         };
@@ -345,23 +353,21 @@ impl StepReader<'_> {
                 images::decode(data).ok_or_else(|| anyhow!("invalid Antigravity image base64"))?;
             return images::store(self.blobs, mime, &bytes).map(Some);
         }
-        match image.string(4) {
-            Some(uri) => self.image_uri(mime, uri),
-            None => Ok(None),
-        }
+        image
+            .string(4)
+            .map_or_else(|| Ok(None), |uri| self.image_uri(mime, uri))
     }
 
-    fn media(&self, media: &Message) -> Result<Option<Image>> {
+    fn media(&self, media: &Message<'_>) -> Result<Option<Image>> {
         let Some(mime) = media.string(1).filter(|mime| mime.starts_with("image/")) else {
             return Ok(None);
         };
         if let Some(bytes) = media.bytes(2) {
             return images::store(self.blobs, mime, bytes).map(Some);
         }
-        match media.string(5) {
-            Some(uri) => self.image_uri(mime, uri),
-            None => Ok(None),
-        }
+        media
+            .string(5)
+            .map_or_else(|| Ok(None), |uri| self.image_uri(mime, uri))
     }
 
     fn image_uri(&self, mime: &str, value: &str) -> Result<Option<Image>> {
@@ -381,8 +387,8 @@ impl StepReader<'_> {
     }
 }
 
-// session-migrate links a generic result to its call in its own result entry
-fn linked_call(result: &Message) -> Option<String> {
+// session-migrate links a generic result to its call in its own result entry.
+fn linked_call(result: &Message<'_>) -> Option<String> {
     result.repeated(2).find_map(|entry| {
         let entry = Message::parse(entry).ok()?;
         (entry.string(1)? == "session_migrate_call_id").then(|| {
@@ -394,8 +400,12 @@ fn linked_call(result: &Message) -> Option<String> {
     })
 }
 
-// The output of a typed tool step, where its type keeps one
-fn typed_output(kind: u64, step: &Message, reader: &StepReader) -> Result<(String, Vec<Image>)> {
+// The output of a typed tool step, where its type keeps one.
+fn typed_output(
+    kind: u64,
+    step: &Message<'_>,
+    reader: &StepReader<'_>,
+) -> Result<(String, Vec<Image>)> {
     let text = match kind {
         8 => step
             .message(14)

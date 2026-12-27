@@ -1,4 +1,4 @@
-// Builds the agent graph of a chat: the model's history as JSON messages, with turns for the UI and rewind anchors as Cursor Agent records them
+//! Builds the agent graph of a chat: the model's history as JSON messages, with turns for the UI and rewind anchors as Cursor Agent records them.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -11,15 +11,15 @@ use crate::support::protobuf::Encoder;
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images, uri};
 
-// A seeded history keeps Cursor from adding its own system prompt, so the chat brings a short one
+// A seeded history keeps Cursor from adding its own system prompt, so the chat brings a short one.
 const SYSTEM: &str = "You are a coding agent. This conversation was imported from another coding agent, and its earlier tool calls have already run. The workspace is";
-// What the user says first when the history starts with the assistant, which providers reject
+// What the user says first when the history starts with the assistant, which providers reject.
 const CONTINUE: &str = "Continue the imported conversation.";
-// `AgentMode.AGENT`
+// `AgentMode.AGENT`.
 const AGENT: u64 = 1;
 
 pub(super) struct Graph {
-    // By their lowercase hex SHA-256
+    // By their lowercase hex SHA-256.
     pub(super) blobs: BTreeMap<String, Vec<u8>>,
     pub(super) root: String,
 }
@@ -60,14 +60,14 @@ pub(super) fn write(events: &[&Event], cwd: &str, created: i64, blobs: &Blobs) -
     })
 }
 
-// A turn still taking steps: its `UserMessage`, the request id that ties it to its prompt message, and its steps
+// A turn still taking steps: its `UserMessage`, the request id that ties it to its prompt message, and its steps.
 struct Turn {
     user: Vec<u8>,
     request: String,
     steps: Vec<Vec<u8>>,
 }
 
-// Blob ids are raw SHA-256 digests, which is how the graph refers to blobs
+// Blob ids are raw SHA-256 digests, which is how the graph refers to blobs.
 struct GraphWriter<'a> {
     blobs: &'a Blobs,
     store: BTreeMap<String, Vec<u8>>,
@@ -75,7 +75,7 @@ struct GraphWriter<'a> {
     turns: Vec<Vec<u8>>,
     archives: Vec<Vec<u8>>,
     turn: Option<Turn>,
-    // Tool results name the tool of their call
+    // Tool results name the tool of their call.
     names: HashMap<String, String>,
     workspace: String,
     created: i64,
@@ -93,7 +93,7 @@ impl GraphWriter<'_> {
         self.put(message.to_string().into_bytes())
     }
 
-    // A `ConversationStateStructure` of everything written so far, the root once the chat is complete and a rewind anchor before that
+    // A `ConversationStateStructure` of everything written so far, the root once the chat is complete and a rewind anchor before that.
     fn state(&self) -> Encoder {
         let mut state = Encoder::default();
         for prompt in &self.prompts {
@@ -108,7 +108,7 @@ impl GraphWriter<'_> {
         }
         state
             .string(22, "cli")
-            .varint(26, self.created as u64)
+            .varint(26, self.created.cast_unsigned())
             .string(27, "UTC")
     }
 
@@ -119,10 +119,10 @@ impl GraphWriter<'_> {
         Ok(())
     }
 
-    // The text goes in a query tag like the ones Cursor writes, so reading it back unwraps it exactly; baton marks a message it made up
+    // The text goes in a query tag like the ones Cursor writes, so reading it back unwraps it exactly; baton marks a message it made up.
     fn user(&mut self, event: &Event, text: &str, images: &[Image], synthetic: bool) -> Result<()> {
         self.close();
-        let millis = time::unix_millis(&event.timestamp) as u64;
+        let millis = time::unix_millis(&event.timestamp).cast_unsigned();
         let message_id = identifiers::uuid_v4();
         let request = identifiers::uuid_v4();
         let anchor = self.put(self.state().finish());
@@ -157,14 +157,14 @@ impl GraphWriter<'_> {
         Ok(())
     }
 
-    // Tool calls get no step of their own: each tool has its own protobuf payload, and the model only sees the JSON
+    // Tool calls get no step of their own: each tool has its own protobuf payload, and the model only sees the JSON.
     fn assistant(&mut self, run: &[&Event]) {
         let mut content = Vec::new();
         for event in run {
             match &event.body {
                 Body::Assistant(assistant) => {
                     content.push(json!({"type": "text", "text": assistant.text}));
-                    let millis = time::unix_millis(&event.timestamp) as u64;
+                    let millis = time::unix_millis(&event.timestamp).cast_unsigned();
                     let reply = Encoder::default()
                         .string(1, &assistant.text)
                         .varint(2, millis)
@@ -172,7 +172,7 @@ impl GraphWriter<'_> {
                     let step = self.put(Encoder::default().message(1, reply).finish());
                     self.turn
                         .as_mut()
-                        .expect("an assistant run follows a user message")
+                        .expect("open ensures a turn is active before an assistant run")
                         .steps
                         .push(step);
                 }
@@ -183,7 +183,7 @@ impl GraphWriter<'_> {
                 _ => {}
             }
         }
-        // Messages with the same content would otherwise be the same blob
+        // Messages with the same content would otherwise be the same blob.
         let message = self
             .json(&json!({"role": "assistant", "content": content, "id": identifiers::uuid_v4()}));
         self.prompts.push(message);
@@ -211,7 +211,7 @@ impl GraphWriter<'_> {
         Ok(())
     }
 
-    // The summary replaces the history for the model, and an archive keeps what it replaced
+    // The summary replaces the history for the model, and an archive keeps what it replaced.
     fn compaction(&mut self, summary: &str) {
         let message = self.json(&json!({"role": "user", "content": [{"type": "text", "text": summary}], "providerOptions": {"cursor": {"isSummary": true}}}));
         let mut archive = Encoder::default();

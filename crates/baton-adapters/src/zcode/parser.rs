@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{fs, str};
 
 use anyhow::{Context, Result};
 use baton_core::{Blobs, Body, Compaction, Draft, Image, Thinking, ToolCall, ToolResult};
@@ -16,8 +16,10 @@ pub(super) struct Message {
     pub(super) parts: Vec<Value>,
 }
 
+type ArtifactDirs = HashMap<PathBuf, Option<Vec<(String, PathBuf)>>>;
+
 pub(super) fn read(
-    messages: Vec<Message>,
+    messages: &[Message],
     revert: Option<String>,
     created: &str,
     blobs: &Blobs,
@@ -26,155 +28,42 @@ pub(super) fn read(
     let revert = revert
         .map(|value| serde_json::from_str::<Value>(&value).context("parsing ZCode session revert"))
         .transpose()?;
-    let branch = active_branch(&messages, revert.as_ref());
+    let branch = active_branch(messages, revert.as_ref());
     let mut prefixes: Vec<Vec<Draft>> = (0..branch.len()).map(|_| Vec::new()).collect();
     let mut entries: Vec<Vec<Draft>> = (0..branch.len()).map(|_| Vec::new()).collect();
+    let mut artifact_dirs = ArtifactDirs::new();
     let mut model = None;
 
     for (index, message) in branch.iter().enumerate() {
         let timestamp = json::timestamp_from_millis(&message.data["time"]["created"], created);
-        let draft = |body, id: Option<String>| Draft {
-            timestamp: timestamp.clone(),
-            native_entry_id: id,
-            body,
-        };
-        let boundary = message.parts.iter().find(|part| {
-            part["type"] == "compaction"
-                && (!part["compactBoundary"].is_null() || part["timelineStatus"].is_null())
-        });
-        if let Some(boundary) = boundary {
-            let summary = text(&message.parts, true);
-            if !summary.trim().is_empty() {
-                let entry = draft(
-                    Body::Compaction(Compaction { summary }),
-                    Some(message.id.clone()),
-                );
-                let head =
-                    boundary["compactBoundary"]["preservedSegment"]["headMessageId"].as_str();
-                if let Some(target) =
-                    head.and_then(|head| branch[..index].iter().position(|m| m.id == head))
-                {
-                    prefixes[target].push(entry);
-                } else {
-                    entries[index].push(entry);
+        if let Some(boundary) = compaction_boundary(&message.parts) {
+            if let Some((target, entry)) =
+                parse_compaction(message, boundary, &timestamp, &branch[..index])
+            {
+                match target {
+                    Some(target) => prefixes[target].push(entry),
+                    None => entries[index].push(entry),
                 }
             }
             continue;
         }
         match message.data["role"].as_str() {
             Some("user") if message.data["synthetic"] != true => {
-                let mut attached = Vec::new();
-                for part in &message.parts {
-                    if part["type"] == "file" {
-                        attached.extend(file_image(blobs, artifacts, part)?);
-                    }
-                }
-                if let Some(body) = normalize::user(Content {
-                    text: text(&message.parts, false),
-                    images: attached,
-                }) {
-                    entries[index].push(draft(body, Some(message.id.clone())));
+                if let Some(entry) =
+                    parse_user(message, &timestamp, blobs, artifacts, &mut artifact_dirs)?
+                {
+                    entries[index].push(entry);
                 }
             }
             Some("assistant") => {
-                let mut last_tools = HashMap::new();
-                for (part_index, part) in message.parts.iter().enumerate() {
-                    if part["type"] == "tool"
-                        && part["state"]["input"]["source"] != "browser_turn_end"
-                    {
-                        last_tools.insert(part["callID"].as_str(), part_index);
-                    }
-                }
-                let complete_indices = message
-                    .parts
-                    .iter()
-                    .filter(|part| {
-                        matches!(part["type"].as_str(), Some("text" | "reasoning" | "tool"))
-                            && !(part["type"] == "tool"
-                                && part["state"]["input"]["source"] == "browser_turn_end")
-                    })
-                    .all(|part| part["blockIndex"].as_u64().is_some());
-                let mut blocks: Vec<&Value> = message
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(part_index, part)| match part["type"].as_str() {
-                        Some("text" | "reasoning") => Some(part),
-                        Some("tool")
-                            if last_tools.get(&part["callID"].as_str()) == Some(&part_index) =>
-                        {
-                            Some(part)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                if complete_indices {
-                    blocks.sort_by_key(|part| part["blockIndex"].as_u64());
-                }
-                let discarded = message.data["error"]["name"] == "StreamRecoveryDiscarded";
-                let mut results = Vec::new();
-                for part in blocks {
-                    let id = json::string(&part["id"]);
-                    match part["type"].as_str() {
-                        Some("text") if !discarded && part["ignored"] != true => {
-                            if let Some(body) = part["text"].as_str().and_then(normalize::assistant)
-                            {
-                                entries[index].push(draft(body, id));
-                            }
-                        }
-                        Some("reasoning") if !discarded => {
-                            if let Some(text) = json::string(&part["text"]) {
-                                entries[index].push(draft(
-                                    Body::Thinking(Thinking {
-                                        text,
-                                        signature: None,
-                                    }),
-                                    id,
-                                ));
-                            }
-                        }
-                        Some("tool") => {
-                            let state = &part["state"];
-                            if tool_order::synthetic_call_id(state).is_none() {
-                                entries[index].push(draft(
-                                    Body::ToolCall(ToolCall {
-                                        call_id: normalize::call_id(&part["callID"])?,
-                                        name: part["tool"].as_str().unwrap_or("unknown").to_owned(),
-                                        input: normalize::tool_input(state["input"].clone()),
-                                    }),
-                                    id.clone(),
-                                ));
-                            }
-                            if let Some(body) = tool_result(blobs, artifacts, part)? {
-                                results.push(draft(body, id));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                entries[index].append(&mut results);
-                if !entries[index].is_empty()
-                    && let (Some(provider), Some(id)) = (
-                        message.data["providerId"].as_str(),
-                        message.data["modelId"].as_str(),
-                    )
-                    && !provider.is_empty()
-                    && !id.is_empty()
-                    && model.as_ref().is_none_or(
-                        |(previous_provider, previous_id): &(String, String)| {
-                            previous_provider != provider || previous_id != id
-                        },
-                    )
+                let mut parsed =
+                    parse_assistant(message, &timestamp, blobs, artifacts, &mut artifact_dirs)?;
+                if !parsed.is_empty()
+                    && let Some(meta) = model_meta(message, &timestamp, &mut model)
                 {
-                    entries[index].insert(
-                        0,
-                        draft(
-                            Body::Meta(json!({"type": "model", "provider": provider, "model": id})),
-                            Some(message.id.clone()),
-                        ),
-                    );
-                    model = Some((provider.to_owned(), id.to_owned()));
+                    parsed.insert(0, meta);
                 }
+                entries[index] = parsed;
             }
             _ => {}
         }
@@ -184,6 +73,173 @@ pub(super) fn read(
         .zip(entries)
         .flat_map(|(prefix, entry)| prefix.into_iter().chain(entry))
         .collect())
+}
+
+fn compaction_boundary(parts: &[Value]) -> Option<&Value> {
+    parts.iter().find(|part| {
+        part["type"] == "compaction"
+            && (!part["compactBoundary"].is_null() || part["timelineStatus"].is_null())
+    })
+}
+
+fn parse_compaction(
+    message: &Message,
+    boundary: &Value,
+    timestamp: &str,
+    earlier: &[&Message],
+) -> Option<(Option<usize>, Draft)> {
+    let summary = text(&message.parts, true);
+    if summary.trim().is_empty() {
+        return None;
+    }
+    let entry = Draft {
+        timestamp: timestamp.to_owned(),
+        native_entry_id: Some(message.id.clone()),
+        body: Body::Compaction(Compaction { summary }),
+    };
+    let head = boundary["compactBoundary"]["preservedSegment"]["headMessageId"].as_str();
+    let target = head.and_then(|head| earlier.iter().position(|earlier| earlier.id == head));
+    Some((target, entry))
+}
+
+fn parse_user(
+    message: &Message,
+    timestamp: &str,
+    blobs: &Blobs,
+    artifacts: &Path,
+    artifact_dirs: &mut ArtifactDirs,
+) -> Result<Option<Draft>> {
+    let mut attached = Vec::new();
+    for part in &message.parts {
+        if part["type"] == "file" {
+            attached.extend(file_image(blobs, artifacts, part, artifact_dirs)?);
+        }
+    }
+    Ok(normalize::user(Content {
+        text: text(&message.parts, false),
+        images: attached,
+    })
+    .map(|body| Draft {
+        timestamp: timestamp.to_owned(),
+        native_entry_id: Some(message.id.clone()),
+        body,
+    }))
+}
+
+fn parse_assistant(
+    message: &Message,
+    timestamp: &str,
+    blobs: &Blobs,
+    artifacts: &Path,
+    artifact_dirs: &mut ArtifactDirs,
+) -> Result<Vec<Draft>> {
+    let draft = |body, native_entry_id| Draft {
+        timestamp: timestamp.to_owned(),
+        native_entry_id,
+        body,
+    };
+    let discarded = message.data["error"]["name"] == "StreamRecoveryDiscarded";
+    let mut entries = Vec::new();
+    let mut results = Vec::new();
+    for part in ordered_blocks(&message.parts) {
+        let id = json::string(&part["id"]);
+        match part["type"].as_str() {
+            Some("text") if !discarded && part["ignored"] != true => {
+                if let Some(body) = part["text"].as_str().and_then(normalize::assistant) {
+                    entries.push(draft(body, id));
+                }
+            }
+            Some("reasoning") if !discarded => {
+                if let Some(text) = json::string(&part["text"]) {
+                    entries.push(draft(
+                        Body::Thinking(Thinking {
+                            text,
+                            signature: None,
+                        }),
+                        id,
+                    ));
+                }
+            }
+            Some("tool") => {
+                let state = &part["state"];
+                if tool_order::synthetic_call_id(state).is_none() {
+                    entries.push(draft(
+                        Body::ToolCall(ToolCall {
+                            call_id: normalize::call_id(&part["callID"])?,
+                            name: part["tool"].as_str().unwrap_or("unknown").to_owned(),
+                            input: normalize::tool_input(state["input"].clone()),
+                        }),
+                        id.clone(),
+                    ));
+                }
+                if let Some(body) = tool_result(blobs, artifacts, part, artifact_dirs)? {
+                    results.push(draft(body, id));
+                }
+            }
+            _ => {}
+        }
+    }
+    entries.extend(results);
+    Ok(entries)
+}
+
+fn ordered_blocks(parts: &[Value]) -> Vec<&Value> {
+    let mut last_tools = HashMap::new();
+    for (part_index, part) in parts.iter().enumerate() {
+        if part["type"] == "tool" && part["state"]["input"]["source"] != "browser_turn_end" {
+            last_tools.insert(part["callID"].as_str(), part_index);
+        }
+    }
+    let complete_indices = parts
+        .iter()
+        .filter(|part| {
+            matches!(part["type"].as_str(), Some("text" | "reasoning" | "tool"))
+                && !(part["type"] == "tool"
+                    && part["state"]["input"]["source"] == "browser_turn_end")
+        })
+        .all(|part| part["blockIndex"].as_u64().is_some());
+    let mut blocks: Vec<&Value> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(part_index, part)| match part["type"].as_str() {
+            Some("text" | "reasoning") => Some(part),
+            Some("tool") if last_tools.get(&part["callID"].as_str()) == Some(&part_index) => {
+                Some(part)
+            }
+            _ => None,
+        })
+        .collect();
+    if complete_indices {
+        blocks.sort_by_key(|part| part["blockIndex"].as_u64());
+    }
+    blocks
+}
+
+fn model_meta(
+    message: &Message,
+    timestamp: &str,
+    last_model: &mut Option<(String, String)>,
+) -> Option<Draft> {
+    let (Some(provider), Some(id)) = (
+        message.data["providerId"].as_str(),
+        message.data["modelId"].as_str(),
+    ) else {
+        return None;
+    };
+    if provider.is_empty()
+        || id.is_empty()
+        || last_model
+            .as_ref()
+            .is_some_and(|(prev_provider, prev_id)| prev_provider == provider && prev_id == id)
+    {
+        return None;
+    }
+    *last_model = Some((provider.to_owned(), id.to_owned()));
+    Some(Draft {
+        timestamp: timestamp.to_owned(),
+        native_entry_id: Some(message.id.clone()),
+        body: Body::Meta(json!({"type": "model", "provider": provider, "model": id})),
+    })
 }
 
 fn active_branch<'a>(messages: &'a [Message], revert: Option<&Value>) -> Vec<&'a Message> {
@@ -198,8 +254,13 @@ fn active_branch<'a>(messages: &'a [Message], revert: Option<&Value>) -> Vec<&'a
     };
     let target_index = messages.iter().position(|message| message.id == target);
     let kept_ids = revert["keptMessageIDs"].as_array();
-    let mut kept: Vec<&Message> = match kept_ids {
-        Some(ids) => {
+    let mut kept: Vec<&Message> = kept_ids.map_or_else(
+        || {
+            messages[..target_index.unwrap_or(messages.len())]
+                .iter()
+                .collect()
+        },
+        |ids| {
             let by_id: HashMap<&str, &Message> = messages
                 .iter()
                 .map(|message| (message.id.as_str(), message))
@@ -207,11 +268,8 @@ fn active_branch<'a>(messages: &'a [Message], revert: Option<&Value>) -> Vec<&'a
             ids.iter()
                 .filter_map(|id| by_id.get(id.as_str()?).copied())
                 .collect()
-        }
-        None => messages[..target_index.unwrap_or(messages.len())]
-            .iter()
-            .collect(),
-    };
+        },
+    );
     if let Some(cut) = revert["branchCutAfterMessageID"]
         .as_str()
         .filter(|cut| !cut.is_empty())
@@ -247,14 +305,19 @@ fn text(parts: &[Value], include_synthetic: bool) -> String {
         .join("\n")
 }
 
-fn tool_result(blobs: &Blobs, artifacts: &Path, part: &Value) -> Result<Option<Body>> {
+fn tool_result(
+    blobs: &Blobs,
+    artifacts: &Path,
+    part: &Value,
+    artifact_dirs: &mut ArtifactDirs,
+) -> Result<Option<Body>> {
     let state = &part["state"];
     let mut attached = Vec::new();
     let (text, is_error) = match state["status"].as_str() {
         Some("completed") => {
             if let Some(attachments) = state["attachments"].as_array() {
                 for attachment in attachments {
-                    attached.extend(file_image(blobs, artifacts, attachment)?);
+                    attached.extend(file_image(blobs, artifacts, attachment, artifact_dirs)?);
                 }
             }
             (state["output"].as_str(), false)
@@ -287,7 +350,12 @@ fn tool_result(blobs: &Blobs, artifacts: &Path, part: &Value) -> Result<Option<B
     })))
 }
 
-fn file_image(blobs: &Blobs, artifacts: &Path, part: &Value) -> Result<Option<Image>> {
+fn file_image(
+    blobs: &Blobs,
+    artifacts: &Path,
+    part: &Value,
+    artifact_dirs: &mut ArtifactDirs,
+) -> Result<Option<Image>> {
     if part["type"] != "file"
         || !part["mime"]
             .as_str()
@@ -326,20 +394,36 @@ fn file_image(blobs: &Blobs, artifacts: &Path, part: &Value) -> Result<Option<Im
         })
         .take(120)
         .collect();
+    if matches!(directory.as_str(), "." | "..") {
+        return Ok(None);
+    }
     let directory = artifacts.join(directory);
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("reading {}", directory.display()));
-        }
+    let entries = if let Some(entries) = artifact_dirs.get(&directory) {
+        entries.as_deref()
+    } else {
+        let loaded = match fs::read_dir(&directory) {
+            Ok(entries) => {
+                let mut list = Vec::new();
+                for entry in entries {
+                    let entry = entry?;
+                    list.push((
+                        entry.file_name().to_string_lossy().into_owned(),
+                        entry.path(),
+                    ));
+                }
+                Some(list)
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(error).with_context(|| format!("reading {}", directory.display()));
+            }
+        };
+        artifact_dirs.entry(directory).or_insert(loaded).as_deref()
     };
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().contains(&artifact) {
-            let path = entry.path();
+    for (name, path) in entries.into_iter().flatten() {
+        if name.contains(&artifact) {
             let url =
-                fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+                fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
             return images::from_data_url(blobs, &url);
         }
     }
@@ -352,7 +436,7 @@ fn percent_decode(value: &str) -> Option<String> {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            let hex = str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
             decoded.push(u8::from_str_radix(hex, 16).ok()?);
             index += 3;
         } else {

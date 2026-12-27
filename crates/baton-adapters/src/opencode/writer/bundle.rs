@@ -9,12 +9,12 @@ use crate::support::model::provider_and_id;
 use crate::support::tool_order::{self, Placement, ToolOrder};
 use crate::support::unit::{self, Unit};
 
-// OpenCode's placeholder title, which it replaces with a generated one after the next message
+// OpenCode's placeholder title, which it replaces with a generated one after the next message.
 pub(in crate::opencode) const UNNAMED: &str = "New session - ";
 
-// Detached results get a marked tool part at their original position
+// Detached results get a marked tool part at their original position.
 pub(in crate::opencode) fn write(
-    export: &Export,
+    export: &Export<'_>,
     session_id: &str,
     version: &str,
     blobs: &Blobs,
@@ -38,10 +38,9 @@ pub(in crate::opencode) fn write(
             updated = updated.max(millis);
         }
     }
-    let title = match export.title {
-        Some(title) => title.to_owned(),
-        None => format!("{UNNAMED}{}", export.created),
-    };
+    let title = export
+        .title
+        .map_or_else(|| format!("{UNNAMED}{}", export.created), str::to_owned);
     Ok(json!({
         "info": {
             "id": session_id,
@@ -56,6 +55,7 @@ pub(in crate::opencode) fn write(
     }))
 }
 
+#[derive(Clone, Copy)]
 enum Reply {
     Turn,
     CompactionSummary,
@@ -85,14 +85,14 @@ impl<'a> BundleWriter<'a> {
                         parts.push(self.part(
                             &id,
                             millis,
-                            json!({"type": "text", "text": user.text}),
+                            &json!({"type": "text", "text": user.text}),
                         ));
                     }
                     for image in &user.images {
                         let file = self.file(image)?;
-                        parts.push(self.part(&id, millis, file));
+                        parts.push(self.part(&id, millis, &file));
                     }
-                    self.push_user(&id, millis, parts, event);
+                    self.push_user(&id, millis, &parts, event);
                 }
                 Unit::Assistant(events) => {
                     let millis = time::unix_millis(&events[0].timestamp);
@@ -110,10 +110,10 @@ impl<'a> BundleWriter<'a> {
                             }
                             _ => continue,
                         };
-                        parts.push(self.part(&id, millis, fields));
+                        parts.push(self.part(&id, millis, &fields));
                     }
                     let parent = self.last_user.clone().unwrap_or_else(|| id.clone());
-                    self.push_assistant(&id, &parent, millis, parts, Reply::Turn, events[0]);
+                    self.push_assistant(&id, &parent, millis, &parts, Reply::Turn, events[0]);
                     self.calls.assistant(&events);
                 }
                 Unit::ToolResult(event, result) => self.store_result(event, result)?,
@@ -124,16 +124,16 @@ impl<'a> BundleWriter<'a> {
                     let marker = self.part(
                         &request,
                         millis,
-                        json!({"type": "compaction", "auto": true}),
+                        &json!({"type": "compaction", "auto": true}),
                     );
-                    self.push_user(&request, millis, vec![marker], event);
+                    self.push_user(&request, millis, &[marker], event);
                     let id = self.ids.next("msg", millis);
-                    let text = self.part(&id, millis, json!({"type": "text", "text": summary}));
+                    let text = self.part(&id, millis, &json!({"type": "text", "text": summary}));
                     self.push_assistant(
                         &id,
                         &request,
                         millis,
-                        vec![text],
+                        &[text],
                         Reply::CompactionSummary,
                         event,
                     );
@@ -155,12 +155,12 @@ impl<'a> BundleWriter<'a> {
                 let part = self.part(
                     &id,
                     millis,
-                    json!({"type": "tool", "callID": synthetic.id, "tool": synthetic.name,
+                    &json!({"type": "tool", "callID": synthetic.id, "tool": synthetic.name,
                     "state": {"status": "pending", "input": synthetic.input, "raw": ""}}),
                 );
                 let parent = self.last_user.clone().unwrap_or_else(|| id.clone());
                 let message = self.messages.len();
-                self.push_assistant(&id, &parent, millis, vec![part], Reply::Turn, event);
+                self.push_assistant(&id, &parent, millis, &[part], Reply::Turn, event);
                 self.settle_result(message, 0, event, result, Some(synthetic.marker))
             }
         }
@@ -199,7 +199,7 @@ impl<'a> BundleWriter<'a> {
                 let mut attachments = Vec::new();
                 for image in &result.images {
                     let file = self.file(image)?;
-                    attachments.push(self.part(&message_id, end, file));
+                    attachments.push(self.part(&message_id, end, &file));
                 }
                 state["attachments"] = json!(attachments);
             }
@@ -210,7 +210,7 @@ impl<'a> BundleWriter<'a> {
         Ok(())
     }
 
-    fn part(&mut self, message: &str, millis: i64, fields: Value) -> Value {
+    fn part(&mut self, message: &str, millis: i64, fields: &Value) -> Value {
         let mut part = json!({"id": self.ids.next("prt", millis), "sessionID": self.session, "messageID": message});
         for (key, value) in fields.as_object().expect("parts are objects") {
             part[key] = value.clone();
@@ -227,7 +227,7 @@ impl<'a> BundleWriter<'a> {
         }))
     }
 
-    fn push_user(&mut self, id: &str, millis: i64, parts: Vec<Value>, event: &Event) {
+    fn push_user(&mut self, id: &str, millis: i64, parts: &[Value], event: &Event) {
         let (provider, model) = provider_and_id(self.models.at(event));
         let info = json!({"id": id, "sessionID": self.session, "role": "user", "time": {"created": millis},
                           "agent": "build", "model": {"providerID": provider, "modelID": model}});
@@ -240,7 +240,7 @@ impl<'a> BundleWriter<'a> {
         id: &str,
         parent: &str,
         millis: i64,
-        parts: Vec<Value>,
+        parts: &[Value],
         reply: Reply,
         event: &Event,
     ) {
@@ -257,7 +257,7 @@ impl<'a> BundleWriter<'a> {
             "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
             "finish": finish,
         });
-        if let Reply::CompactionSummary = reply {
+        if matches!(reply, Reply::CompactionSummary) {
             info["summary"] = json!(true);
         }
         self.messages.push(json!({"info": info, "parts": parts}));

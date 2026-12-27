@@ -20,13 +20,19 @@ pub struct Stamp {
 
 impl Stamp {
     /// Stamps the file at `path`, following symbolic links.
-    pub fn of(path: &Path) -> Result<Stamp> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the file metadata or modification time fails.
+    pub fn of(path: &Path) -> Result<Self> {
         let metadata = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
         let mtime = metadata
             .modified()?
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos() as i64);
-        Ok(Stamp {
+            .map_or(0, |elapsed| {
+                i64::try_from(elapsed.as_nanos()).unwrap_or(i64::MAX)
+            });
+        Ok(Self {
             size: metadata.len(),
             mtime,
         })
@@ -47,11 +53,11 @@ pub struct NativeSession {
 }
 
 /// How far an import got through a native session file.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     /// Byte offset just past the last complete line that was read.
     pub offset: u64,
-    /// Version-prefixed SHA-256 of all bytes before `offset`; a different hash means the file was rewritten and must be read in full
+    /// Version-prefixed SHA-256 of all bytes before `offset`; a different hash means the file was rewritten and must be read in full.
     pub tail_hash: String,
     /// Native id of the entry the read ended on; new entries have to continue it to be read incrementally.
     pub leaf: Option<String>,
@@ -84,6 +90,7 @@ pub struct Info {
 }
 
 /// The outcome of reading a native session.
+#[derive(Debug)]
 pub struct NativeRead {
     /// Session level facts the read came across.
     pub info: Info,
@@ -96,6 +103,7 @@ pub struct NativeRead {
 }
 
 /// Everything an adapter needs to write a unified session as a new native session.
+#[derive(Debug)]
 pub struct Export<'a> {
     /// The session title.
     pub title: Option<&'a str>,
@@ -105,7 +113,7 @@ pub struct Export<'a> {
     pub created: &'a str,
     /// The events to write, as selected by [`replay::events`](crate::replay::events).
     pub events: &'a [&'a Event],
-    /// The model in force at each exported event
+    /// The model in force at each exported event.
     pub models: &'a Models<'a>,
     /// Fixes the native session id, so writing the same events again on this host gives the same session; `None` chooses a fresh id.
     pub seed: Option<Uuid>,
@@ -119,9 +127,17 @@ pub trait Source: Send + Sync {
     fn agent(&self) -> Agent;
 
     /// Lists the sessions under the agent's default location, or under `path` when it is given: either an agent home directory or a single session file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the agent's store fails.
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>>;
 
     /// Reads a session, continuing after `cursor` when the session only grew since; images are stored in `blobs`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the session or storing its attachments fails.
     fn read(
         &self,
         session: &NativeSession,
@@ -134,20 +150,32 @@ pub trait Source: Send + Sync {
 ///
 /// `write` and `remove` may run on several threads at once for different sessions, so an adapter guards what its sessions share.
 ///
-/// A full read immediately after `write`, before `flush`, must give back the written conversation as compared by [`replay::digest`](crate::replay::digest) over the replayable events after the last reset
+/// A full read immediately after `write`, before `flush`, must give back the written conversation as compared by [`replay::digest`](crate::replay::digest) over the replayable events after the last reset.
 pub trait Adapter: Source {
-    /// The version of what [`Adapter::write`] writes, raised when native sessions written earlier should be written again: materializing replaces untouched exports of older versions
+    /// The version of what [`Adapter::write`] writes, raised when native sessions written earlier should be written again: materializing replaces untouched exports of older versions.
     fn writer_version(&self) -> u32 {
         0
     }
 
-    /// Writes the events as a new native session without overwriting anything; images are read from `blobs`. An error must not leave a partial session
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession>;
+    /// Writes the events as a new native session without overwriting anything; images are read from `blobs`. An error must not leave a partial session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing the native session or reading its attachments fails.
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession>;
 
-    /// Removes a native session previously written by this adapter, including a staged write when rolling back a failed validation
+    /// Removes a native session previously written by this adapter, including a staged write when rolling back a failed validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if removing the native session fails.
     fn remove(&self, session: &NativeSession) -> Result<()>;
 
-    /// Persists staged changes after the batch's writes, reads and removals. Baton records links and removals only after this succeeds
+    /// Persists staged changes after the batch's writes, reads, and removals. Baton records links and removals only after this succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if committing staged changes fails.
     fn flush(&self) -> Result<()> {
         Ok(())
     }

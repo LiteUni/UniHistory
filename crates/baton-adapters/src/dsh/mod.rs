@@ -3,4 +3,4 @@ mod parser;
 mod project_key;
 mod writer;
 
-pub use adapter::DshAdapter;
+pub use self::adapter::DshAdapter;

@@ -1,19 +1,21 @@
+use std::fmt::Write;
+
 use crate::support::identifiers;
 
-// Grok names the directory of a working directory's sessions after the percent-encoded path
+// Grok names the directory of a working directory's sessions after the percent-encoded path.
 pub(super) fn name(cwd: &str) -> String {
     let mut encoded = String::with_capacity(cwd.len());
     for byte in cwd.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             encoded.push(char::from(byte));
         } else {
-            encoded.push_str(&format!("%{byte:02X}"));
+            write!(encoded, "%{byte:02X}").expect("writing to a string cannot fail");
         }
     }
     encoded
 }
 
-// For a path too long to encode in a file name Grok uses a slug and a BLAKE3 hash, recording the path in `.cwd`; baton hashes with SHA-256 instead, which Grok still finds by session id through that file
+// For a path too long to encode in a file name Grok uses a slug and a BLAKE3 hash, recording the path in `.cwd`; baton hashes with SHA-256 instead, which Grok still finds by session id through that file.
 pub(super) fn hashed(cwd: &str) -> String {
     let last = cwd
         .rsplit(['/', '\\'])

@@ -1,6 +1,8 @@
+use std::fmt::Write;
+
 use serde_json::Value;
 
-// The `name` of a workspace.yaml, which Copilot writes as a plain scalar and baton as a double-quoted one
+// The `name` of a workspace.yaml, which Copilot writes as a plain scalar and baton as a double-quoted one.
 pub(super) fn name(yaml: &str) -> Option<String> {
     let value = yaml
         .lines()
@@ -19,7 +21,7 @@ pub(super) fn name(yaml: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-// Strings become JSON strings, which are valid double-quoted YAML once the characters YAML 1.1 reads as line breaks are escaped
+// Strings become JSON strings, which are valid double-quoted YAML once the characters YAML 1.1 reads as line breaks are escaped.
 pub(super) fn render(fields: &[(&str, Value)]) -> String {
     let mut yaml = String::new();
     for (key, value) in fields {
@@ -31,7 +33,7 @@ pub(super) fn render(fields: &[(&str, Value)]) -> String {
                 .replace('\u{2029}', "\\u2029"),
             other => other.to_string(),
         };
-        yaml.push_str(&format!("{key}: {value}\n"));
+        let _ = writeln!(yaml, "{key}: {value}");
     }
     yaml
 }

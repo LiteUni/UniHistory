@@ -3,7 +3,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
 use baton_core::{
@@ -17,26 +17,28 @@ use super::backup::Unpacked;
 use super::{parser, writer};
 use crate::support::{identifiers, sqlite};
 
-/// Conversations of [RikkaHub](https://github.com/rikkahub/rikkahub) in the backups its Android app exports: rows of the database packed in a backup, read and inserted directly
+/// Conversations of [RikkaHub](https://github.com/rikkahub/rikkahub) in the backups its Android app exports: rows of the database packed in a backup, read and inserted directly.
 ///
-/// The app keeps its conversations on the phone, so baton only sees a backup handed to it, and restoring that backup in the app brings the written sessions over
+/// The app keeps its conversations on the phone, so baton only sees a backup handed to it, and restoring that backup in the app brings the written sessions over.
+#[derive(Debug)]
 pub struct RikkahubAdapter {
     backup: Option<PathBuf>,
     unpacked: Mutex<HashMap<PathBuf, Arc<Unpacked>>>,
 }
 
 impl RikkahubAdapter {
-    /// An adapter for `backup`, which discovering without a path lists and writing adds to, creating it when it does not exist; without one, discovering needs a path and writing fails
-    pub fn new(backup: Option<PathBuf>) -> RikkahubAdapter {
-        RikkahubAdapter {
+    /// An adapter for `backup`, which discovering without a path lists and writing adds to, creating it when it does not exist; without one, discovering needs a path and writing fails.
+    #[must_use]
+    pub fn new(backup: Option<PathBuf>) -> Self {
+        Self {
             backup,
             unpacked: Mutex::new(HashMap::new()),
         }
     }
 
-    // Each backup is unpacked once, so reads share its database and writes edit it until `flush`
+    // Each backup is unpacked once, so reads share its database and writes edit it until `flush`.
     fn unpacked(&self, path: &Path, create: bool) -> Result<Arc<Unpacked>> {
-        let mut unpacked = self.unpacked.lock().unwrap();
+        let mut unpacked = self.unpacked.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = unpacked.get(path) {
             return Ok(Arc::clone(existing));
         }
@@ -50,12 +52,13 @@ impl RikkahubAdapter {
         };
         unpacked.insert(backup, Arc::clone(&opened));
         unpacked.insert(path.to_path_buf(), Arc::clone(&opened));
+        drop(unpacked);
 
         Ok(opened)
     }
 }
 
-// Canonicalize the file if it exists, or its parent when baton is creating it
+// Canonicalize the file if it exists, or its parent when baton is creating it.
 fn resolve(path: &Path, create: bool) -> Result<(PathBuf, bool)> {
     match fs::canonicalize(path) {
         Ok(file) => {
@@ -69,7 +72,7 @@ fn resolve(path: &Path, create: bool) -> Result<(PathBuf, bool)> {
             let parent = path
                 .parent()
                 .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
+                .unwrap_or_else(|| Path::new("."));
             let folder = fs::canonicalize(parent).with_context(|| {
                 format!(
                     "the RikkaHub backup directory {} must exist",
@@ -122,7 +125,7 @@ impl Source for RikkahubAdapter {
         blobs: &Blobs,
     ) -> Result<NativeRead> {
         let unpacked = self.unpacked(&session.path, false)?;
-        // Parsing reads uploads under the lock writers hold while they wait for readers to leave the database, so the rows come first
+        // Parsing reads uploads under the lock writers hold while they wait for readers to leave the database, so the rows come first.
         let (title, created, nodes) = {
             let mut connection = sqlite::open_read_only(&unpacked.database())?;
             let snapshot = connection.transaction()?;
@@ -147,7 +150,7 @@ impl Source for RikkahubAdapter {
             let messages: Vec<Value> = serde_json::from_str(&messages).with_context(|| {
                 format!("reading messages of RikkaHub conversation {}", session.id)
             })?;
-            // The alternatives of a node are regenerations and edits, of which the app shows the selected one
+            // The alternatives of a node are regenerations and edits, of which the app shows the selected one.
             let Some(message) = usize::try_from(selected)
                 .ok()
                 .and_then(|index| messages.into_iter().nth(index))
@@ -172,7 +175,7 @@ impl Source for RikkahubAdapter {
 }
 
 impl Adapter for RikkahubAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let backup = self.backup.as_deref().context(
             "RikkaHub runs on Android; pass --backup with a backup exported from the app",
         )?;
@@ -180,7 +183,7 @@ impl Adapter for RikkahubAdapter {
         let (messages, uploads) = writer::messages(export.events)?;
         let id = identifiers::session_v4(export.seed).to_string();
         let create_at = time::unix_millis(export.created);
-        // The app lists the conversations of an assistant by when they were last updated
+        // The app lists the conversations of an assistant by when they were last updated.
         let update_at = export
             .events
             .last()
@@ -200,10 +203,12 @@ impl Adapter for RikkahubAdapter {
                 "INSERT INTO message_node (id, conversation_id, node_index, messages, select_index) VALUES (?1, ?2, ?3, ?4, 0)",
             )?;
             for (index, message) in messages.iter().enumerate() {
+                let node_index =
+                    i64::try_from(index).context("message index exceeds SQLite integer range")?;
                 insert.execute(params![
                     identifiers::uuid_v4(),
                     id,
-                    index as i64,
+                    node_index,
                     format!("[{message}]")
                 ])?;
             }
@@ -227,7 +232,7 @@ impl Adapter for RikkahubAdapter {
     }
 
     fn flush(&self) -> Result<()> {
-        for (path, unpacked) in &*self.unpacked.lock().unwrap() {
+        for (path, unpacked) in &*self.unpacked.lock().unwrap_or_else(PoisonError::into_inner) {
             if path == unpacked.path() {
                 unpacked.pack()?;
             }
@@ -236,7 +241,7 @@ impl Adapter for RikkahubAdapter {
         Ok(())
     }
 
-    // The CLI refuses to resume RikkaHub before exporting anything
+    // The CLI refuses to resume RikkaHub before exporting anything.
     fn resume_command(&self, _session: &NativeSession, _cwd: &Path) -> Command {
         unreachable!("baton cannot open RikkaHub, which runs on Android")
     }

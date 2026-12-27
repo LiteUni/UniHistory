@@ -24,16 +24,13 @@ impl Tally {
     }
 }
 
-// One unreadable session or agent store is reported and skipped, so it cannot block the others, and fails the import once the rest is done
+// One unreadable session or agent store is reported and skipped, so it cannot block the others, and fails the import once the rest is done.
 pub(crate) fn run(baton: &mut Baton, agent: Option<Agent>, path: Option<&Path>) -> Result<()> {
-    // Several agents find nothing at a path that does not exist, which would hide a mistyped one
+    // Several agents find nothing at a path that does not exist, which would hide a mistyped one.
     if let Some(path) = path {
         fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
     }
-    let agents = match agent {
-        Some(agent) => vec![agent],
-        None => Agent::ALL.to_vec(),
-    };
+    let agents = agent.map_or_else(|| Agent::ALL.to_vec(), |agent| vec![agent]);
     let mut tally = Tally::default();
     for agent in agents {
         let imported = if agent == Agent::Paseo {
@@ -112,14 +109,14 @@ fn import_paseo(baton: &mut Baton, path: Option<&Path>, tally: &mut Tally) -> Re
     import_registrations(baton, &paseo, &paseo.discover()?.active, tally)
 }
 
-// The sessions of a Paseo provider, by the handle Paseo knows them by
+// The sessions of a Paseo provider, by the handle Paseo knows them by.
 struct Provider {
     source: Box<dyn Source>,
     natives: HashMap<String, NativeSession>,
 }
 
 impl Provider {
-    fn discover(agent: Agent) -> Result<Provider> {
+    fn discover(agent: Agent) -> Result<Self> {
         let source = baton_adapters::source(agent)?;
         let mut natives = HashMap::new();
         for native in source.discover(None)? {
@@ -128,7 +125,7 @@ impl Provider {
                 .or_insert(native);
         }
 
-        Ok(Provider { source, natives })
+        Ok(Self { source, natives })
     }
 
     fn session(&self, handle: &str) -> Option<(&dyn Source, &NativeSession)> {
@@ -138,7 +135,7 @@ impl Provider {
     }
 }
 
-// A provider that cannot be read is reported once, and its agents still link to sessions imported before
+// A provider that cannot be read is reported once, and its agents still link to sessions imported before.
 pub(crate) fn import_registrations(
     baton: &mut Baton,
     paseo: &Paseo,
@@ -168,7 +165,7 @@ pub(crate) fn import_registrations(
     baton.refresh()
 }
 
-// Imports one Paseo agent, failing on any error, and returns the session it is linked to
+// Imports one Paseo agent, failing on any error, and returns the session it is linked to.
 pub(crate) fn import_registration(
     baton: &Baton,
     paseo: &Paseo,
@@ -179,7 +176,7 @@ pub(crate) fn import_registration(
     import_wrapped(baton, paseo, registration, native, &mut Tally::default())
 }
 
-// Imports the provider session a Paseo agent wraps, or finds the session holding it when the provider session is gone, and links the agent there
+// Imports the provider session a Paseo agent wraps, or finds the session holding it when the provider session is gone, and links the agent there.
 fn import_wrapped(
     baton: &Baton,
     paseo: &Paseo,
@@ -231,7 +228,7 @@ fn import_wrapped(
     Ok(Some(session))
 }
 
-// The session holding the provider session a Paseo agent wraps, with that provider session's id, found through links so it may be gone
+// The session holding the provider session a Paseo agent wraps, with that provider session's id, found through links so it may be gone.
 pub(crate) fn wrapped_session(
     baton: &Baton,
     registration: &PaseoAgent,
@@ -255,7 +252,7 @@ pub(crate) fn wrapped_session(
     Ok(session.map(|session| (session, registration.handle.clone())))
 }
 
-// A session keeps the direction it already links a Paseo agent with, so a registration baton made stays one it may delete
+// A session keeps the direction it already links a Paseo agent with, so a registration baton made stays one it may delete.
 pub(crate) fn link_registration(
     baton: &Baton,
     paseo: &Paseo,

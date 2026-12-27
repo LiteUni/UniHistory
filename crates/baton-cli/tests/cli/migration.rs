@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use baton_core::{Agent, Assistant, Body, Draft, Event, ToolCall, ToolResult, User};
 use serde_json::{Value, json};
 
-use super::support::Home;
-use super::{ask, entry, git_project, header, transcript_cwd, write_pi};
+use super::support::{Home, ask, entry, git_project, header, transcript_cwd, write_pi};
 
-fn store(home: &Home, session: &str, events: &[Event], record: Value) {
+fn store(home: &Home, session: &str, events: &[Event], record: &Value) {
     let directory = home.session(session);
     fs::create_dir_all(directory.join("events")).unwrap();
     fs::create_dir_all(directory.join("records")).unwrap();
@@ -58,10 +57,8 @@ fn session_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-#[test]
-fn old_pi_call_ids_migrate_without_adding_a_branch() {
-    let home = Home::new();
-    let events = Event::chain(
+fn legacy_pi_tool_events() -> Vec<Event> {
+    Event::chain(
         [
             draft(
                 1,
@@ -139,63 +136,70 @@ fn old_pi_call_ids_migrate_without_adding_a_branch() {
         None,
         Agent::Pi,
         "pi-1",
-    );
+    )
+}
+
+fn legacy_pi_records() -> Vec<Value> {
+    vec![
+        header("/work"),
+        ask("a1", None, 1, "question"),
+        entry(
+            "a2",
+            Some("a1"),
+            2,
+            &json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_X|fc_Y", "name":"read", "arguments":{"path":"file"}}], "stopReason":"toolUse"}),
+        ),
+        entry(
+            "a3",
+            Some("a2"),
+            3,
+            &json!({"role":"toolResult", "toolCallId":"call_X|fc_Y", "content":[{"type":"text", "text":"tool output"}], "isError":false}),
+        ),
+        entry(
+            "a4",
+            Some("a3"),
+            4,
+            &json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_Z|ctc_W", "name":"read", "arguments":{"path":"other"}}], "stopReason":"toolUse"}),
+        ),
+        entry(
+            "a5",
+            Some("a4"),
+            5,
+            &json!({"role":"toolResult", "toolCallId":"call_Z|ctc_W", "content":[{"type":"text", "text":"other output"}], "isError":false}),
+        ),
+        entry(
+            "a6",
+            Some("a5"),
+            6,
+            &json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_function_abcdefghijkl_1", "name":"read", "arguments":{"path":"portable"}}], "stopReason":"toolUse"}),
+        ),
+        entry(
+            "a7",
+            Some("a6"),
+            7,
+            &json!({"role":"toolResult", "toolCallId":"call_function_abcdefghijkl_1", "content":[{"type":"text", "text":"portable output"}], "isError":false}),
+        ),
+        entry(
+            "a8",
+            Some("a7"),
+            8,
+            &json!({"role":"assistant", "content":[{"type":"text", "text":"answer"}], "stopReason":"stop"}),
+        ),
+    ]
+}
+
+#[test]
+fn old_pi_call_ids_migrate_without_adding_a_branch() {
+    let home = Home::new();
+    let events = legacy_pi_tool_events();
     let host = home.host();
     store(
         &home,
         "old-pi",
         &events,
-        json!({"cwd": "/work", "created": "2026-01-01T00:00:00.000Z", "link": {"host": host, "agent": "pi", "native_id": "pi-1", "path": home.pi_file(), "exported_events": 8, "direction": "import"}}),
+        &json!({"cwd": "/work", "created": "2026-01-01T00:00:00.000Z", "link": {"host": host, "agent": "pi", "native_id": "pi-1", "path": home.pi_file(), "exported_events": 8, "direction": "import"}}),
     );
-    write_pi(
-        &home,
-        &[
-            header("/work"),
-            ask("a1", None, 1, "question"),
-            entry(
-                "a2",
-                Some("a1"),
-                2,
-                json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_X|fc_Y", "name":"read", "arguments":{"path":"file"}}], "stopReason":"toolUse"}),
-            ),
-            entry(
-                "a3",
-                Some("a2"),
-                3,
-                json!({"role":"toolResult", "toolCallId":"call_X|fc_Y", "content":[{"type":"text", "text":"tool output"}], "isError":false}),
-            ),
-            entry(
-                "a4",
-                Some("a3"),
-                4,
-                json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_Z|ctc_W", "name":"read", "arguments":{"path":"other"}}], "stopReason":"toolUse"}),
-            ),
-            entry(
-                "a5",
-                Some("a4"),
-                5,
-                json!({"role":"toolResult", "toolCallId":"call_Z|ctc_W", "content":[{"type":"text", "text":"other output"}], "isError":false}),
-            ),
-            entry(
-                "a6",
-                Some("a5"),
-                6,
-                json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_function_abcdefghijkl_1", "name":"read", "arguments":{"path":"portable"}}], "stopReason":"toolUse"}),
-            ),
-            entry(
-                "a7",
-                Some("a6"),
-                7,
-                json!({"role":"toolResult", "toolCallId":"call_function_abcdefghijkl_1", "content":[{"type":"text", "text":"portable output"}], "isError":false}),
-            ),
-            entry(
-                "a8",
-                Some("a7"),
-                8,
-                json!({"role":"assistant", "content":[{"type":"text", "text":"answer"}], "stopReason":"stop"}),
-            ),
-        ],
-    );
+    write_pi(&home, &legacy_pi_records());
     assert!(!home.run(&["list"]).status.success());
     home.baton(&["migrate"]);
     home.baton(&["import", "--agent", "pi"]);
@@ -233,6 +237,28 @@ fn newer_format_is_refused_without_changing_version() {
         fs::read_to_string(home.path("baton/version")).unwrap(),
         "4\n"
     );
+}
+
+fn assert_event_ids_recomputed(home: &Home, sessions: &[&str]) {
+    for session in sessions {
+        for entry in fs::read_dir(home.session(&format!("{session}/events"))).unwrap() {
+            let bytes =
+                zstd::stream::decode_all(fs::File::open(entry.unwrap().path()).unwrap()).unwrap();
+            for line in bytes
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+            {
+                let event: Event = serde_json::from_slice(line).unwrap();
+                let expected = Event::chain(
+                    [draft(1, "entry", event.body.clone())],
+                    event.parent.clone(),
+                    event.origin.agent,
+                    &event.origin.native_id,
+                );
+                assert_eq!(event.id, expected[0].id);
+            }
+        }
+    }
 }
 
 #[test]
@@ -279,14 +305,14 @@ fn migration_repairs_corrupted_ids_and_merges_the_fork() {
         &home,
         "parent",
         &events,
-        json!({"created":"2026-01-01T00:00:00.000Z", "link":{"host":host,"agent":"pi","native_id":"pi-1","path":"/pi.jsonl","exported_events":3,"direction":"import"}}),
+        &json!({"created":"2026-01-01T00:00:00.000Z", "link":{"host":host,"agent":"pi","native_id":"pi-1","path":"/pi.jsonl","exported_events":3,"direction":"import"}}),
     );
     fs::write(
         home.session("parent/records/test-018cc251-f400-7000-8000-000000000002.json"),
         format!("{}\n", json!({"link":claude_link})),
     )
     .unwrap();
-    let mut corrupted = events.clone();
+    let mut corrupted = events;
     for event in &mut corrupted {
         event.origin.agent = Agent::Claude;
         match &mut event.body {
@@ -299,13 +325,13 @@ fn migration_repairs_corrupted_ids_and_merges_the_fork() {
         &home,
         "fork",
         &corrupted,
-        json!({"created":"2026-01-01T00:00:00.000Z", "parent":{"session":"parent", "event":null}, "link":{"host":host,"agent":"claude","native_id":"claude-1","path":"/new/claude.jsonl","exported_events":3,"direction":"import"}}),
+        &json!({"created":"2026-01-01T00:00:00.000Z", "parent":{"session":"parent", "event":null}, "link":{"host":host,"agent":"claude","native_id":"claude-1","path":"/new/claude.jsonl","exported_events":3,"direction":"import"}}),
     );
     store(
         &home,
         "corrupted",
         &corrupted,
-        json!({"created":"2026-01-01T00:00:00.000Z"}),
+        &json!({"created":"2026-01-01T00:00:00.000Z"}),
     );
     fs::write(home.path("baton/version"), "2\n").unwrap();
     let output = home.baton(&["migrate"]);
@@ -322,25 +348,7 @@ fn migration_repairs_corrupted_ids_and_merges_the_fork() {
                 && record["link"]["path"] == "/new/claude.jsonl"
                 && record["link"]["continued"] == false)
     );
-    for session in ["parent", "corrupted"] {
-        for entry in fs::read_dir(home.session(&format!("{session}/events"))).unwrap() {
-            let bytes =
-                zstd::stream::decode_all(fs::File::open(entry.unwrap().path()).unwrap()).unwrap();
-            for line in bytes
-                .split(|byte| *byte == b'\n')
-                .filter(|line| !line.is_empty())
-            {
-                let event: Event = serde_json::from_slice(line).unwrap();
-                let expected = Event::chain(
-                    [draft(1, "entry", event.body.clone())],
-                    event.parent.clone(),
-                    event.origin.agent,
-                    &event.origin.native_id,
-                );
-                assert_eq!(event.id, expected[0].id);
-            }
-        }
-    }
+    assert_event_ids_recomputed(&home, &["parent", "corrupted"]);
     assert!(
         home.baton(&["migrate"])
             .contains("Nothing needed migrating")
@@ -359,13 +367,13 @@ fn legacy_export_backflow_does_not_fork() {
                 "a2",
                 Some("a1"),
                 2,
-                json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_X|fc_Y", "name":"read", "arguments":{"path":"file"}}], "stopReason":"toolUse"}),
+                &json!({"role":"assistant", "content":[{"type":"toolCall", "id":"call_X|fc_Y", "name":"read", "arguments":{"path":"file"}}], "stopReason":"toolUse"}),
             ),
             entry(
                 "a3",
                 Some("a2"),
                 3,
-                json!({"role":"toolResult", "toolCallId":"call_X|fc_Y", "content":[{"type":"text", "text":"output"}], "isError":false}),
+                &json!({"role":"toolResult", "toolCallId":"call_X|fc_Y", "content":[{"type":"text", "text":"output"}], "isError":false}),
             ),
         ],
     );
@@ -419,7 +427,7 @@ fn migration_corrects_remote_for_export_resolution() {
         &home,
         "old-project",
         &events,
-        json!({"cwd":"/missing/project", "project":{"remote":"example.com/team/project", "root":null, "path":""}, "created":"2026-01-01T00:00:00.000Z"}),
+        &json!({"cwd":"/missing/project", "project":{"remote":"example.com/team/project", "root":null, "path":""}, "created":"2026-01-01T00:00:00.000Z"}),
     );
     home.baton_with_env(
         &["migrate"],

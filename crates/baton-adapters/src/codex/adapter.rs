@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use baton_core::{
     Adapter, Agent, Blobs, Cursor, Export, NativeRead, NativeSession, Source, Stamp, journal, time,
 };
-use chrono::Local;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 use crate::codex::parser::RolloutParser;
@@ -18,6 +19,7 @@ use crate::support::{files, identifiers, json, program};
 /// Rollouts of [Codex](https://github.com/openai/codex): `sessions/YYYY/MM/DD/rollout-*.jsonl` under its home directory, plain or zstd compressed, with titles in `session_index.jsonl`.
 ///
 /// Both legacy rollouts and paginated ones, whose records carry ordinals, are read; a thread rollback moves the active branch back. Subagent threads are skipped because their results already live in the parent thread.
+#[derive(Debug)]
 pub struct CodexAdapter {
     root: PathBuf,
     index_lock: Mutex<()>,
@@ -25,14 +27,19 @@ pub struct CodexAdapter {
 
 impl CodexAdapter {
     /// An adapter for the Codex home directory `root`.
-    pub fn new(root: PathBuf) -> CodexAdapter {
-        CodexAdapter {
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self {
             root,
             index_lock: Mutex::new(()),
         }
     }
 
     /// The Codex home directory: `CODEX_HOME`, or else `~/.codex`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `CODEX_HOME` is unset and the user's home directory cannot be determined.
     pub fn default_root() -> Result<PathBuf> {
         match files::env_dir("CODEX_HOME") {
             Some(root) => Ok(root),
@@ -45,6 +52,10 @@ impl CodexAdapter {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
+        #[expect(
+            clippy::case_sensitive_file_extension_comparisons,
+            reason = "Codex rollout files use lowercase .jsonl and .jsonl.zst extensions."
+        )]
         let rollout = name.starts_with("rollout-")
             && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"));
         if !rollout {
@@ -69,7 +80,7 @@ impl CodexAdapter {
         }))
     }
 
-    // Titles live in an append-only index where a later line renames the thread again
+    // Titles live in an append-only index where a later line renames the thread again.
     fn titles(root: &Path) -> Result<HashMap<String, String>> {
         let path = root.join("session_index.jsonl");
         if !path.is_file() {
@@ -105,7 +116,7 @@ impl CodexAdapter {
         Ok(lock)
     }
 
-    // Codex refuses to resume a rollout recorded for another provider than the configured one
+    // Codex refuses to resume a rollout recorded for another provider than the configured one.
     fn provider(&self) -> Result<String> {
         let path = self.root.join("config.toml");
         if !path.is_file() {
@@ -129,10 +140,24 @@ impl CodexAdapter {
 }
 
 fn walk(dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-    for path in files::read_dir(dir)? {
-        if path.is_dir() {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        paths.push((entry.file_type()?, entry.path()));
+    }
+    paths.sort_by(|a, b| a.1.cmp(&b.1));
+    for (file_type, path) in paths {
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             walk(&path, found)?;
-        } else {
+        } else if file_type.is_file() {
             found.push(path);
         }
     }
@@ -147,17 +172,17 @@ impl Source for CodexAdapter {
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
         if root.is_file() {
-            return Ok(CodexAdapter::probe(root)?.into_iter().collect());
+            return Ok(Self::probe(root)?.into_iter().collect());
         }
         let mut rollouts = Vec::new();
         walk(&root.join("sessions"), &mut rollouts)?;
         walk(&root.join("archived_sessions"), &mut rollouts)?;
         let mut sessions: HashMap<String, NativeSession> = HashMap::new();
         for rollout in rollouts {
-            let Some(session) = CodexAdapter::probe(&rollout)? else {
+            let Some(session) = Self::probe(&rollout)? else {
                 continue;
             };
-            // A rollout can briefly exist both plain and compressed, or both active and archived
+            // A rollout can briefly exist both plain and compressed, or both active and archived.
             let newer = sessions
                 .get(&session.id)
                 .is_none_or(|known| known.stamp.mtime < session.stamp.mtime);
@@ -165,7 +190,7 @@ impl Source for CodexAdapter {
                 sessions.insert(session.id.clone(), session);
             }
         }
-        let titles = CodexAdapter::titles(root)?;
+        let titles = Self::titles(root)?;
         let mut found = Vec::with_capacity(sessions.len());
         for mut session in sessions.into_values() {
             session.title = titles.get(&session.id).cloned();
@@ -192,43 +217,43 @@ impl Source for CodexAdapter {
 }
 
 impl Adapter for CodexAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         use std::io::Write;
 
         let created = export.created;
         let Some(started) = time::parse(created) else {
             bail!("session creation time `{created}` is not RFC 3339");
         };
-        let id =
-            identifiers::session_v7(export.seed, started.timestamp_millis() as u64).to_string();
-        // Codex names rollouts after local time
-        let local = started.with_timezone(&Local);
+        let id = identifiers::session_v7(export.seed, started.as_millisecond().cast_unsigned())
+            .to_string();
+        // Codex names rollouts after local time.
+        let local = TimeZone::system().to_datetime(started);
         let path = self
             .root
             .join("sessions")
-            .join(local.format("%Y").to_string())
-            .join(local.format("%m").to_string())
-            .join(local.format("%d").to_string())
+            .join(local.strftime("%Y").to_string())
+            .join(local.strftime("%m").to_string())
+            .join(local.strftime("%d").to_string())
             .join(format!(
                 "rollout-{}-{id}.jsonl",
-                local.format("%Y-%m-%dT%H-%M-%S")
+                local.strftime("%Y-%m-%dT%H-%M-%S")
             ));
         let mut writer = RolloutWriter::new(blobs);
         writer.push_meta(&id, created, export.cwd, &self.provider()?);
         writer.push_events(export.events)?;
-        let _index = export.title.map(|_| self.index_lock.lock().unwrap());
+        let _index = export.title.map(|_| {
+            self.index_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        });
         let _lock = if export.title.is_some() {
             Some(self.lock_index()?)
         } else {
             None
         };
-        // A seeded export recreated after losing only its rollout is already indexed
+        // A seeded export recreated after losing only its rollout is already indexed.
         let title = if let Some(title) = export.title {
-            (CodexAdapter::titles(&self.root)?
-                .get(&id)
-                .map(String::as_str)
-                != Some(title))
-            .then_some(title)
+            (Self::titles(&self.root)?.get(&id).map(String::as_str) != Some(title)).then_some(title)
         } else {
             None
         };
@@ -266,7 +291,10 @@ impl Adapter for CodexAdapter {
     fn remove(&self, session: &NativeSession) -> Result<()> {
         use std::io::Write;
 
-        let _index = self.index_lock.lock().unwrap();
+        let _index = self
+            .index_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let _lock = self.lock_index()?;
         let index = self.root.join("session_index.jsonl");
         let scratch = match fs::read(&index) {
@@ -283,18 +311,18 @@ impl Adapter for CodexAdapter {
                         retained.extend_from_slice(line);
                     }
                 }
-                if retained.len() != bytes.len() {
+                if retained.len() == bytes.len() {
+                    None
+                } else {
                     let mut scratch = tempfile::NamedTempFile::new_in(&self.root)?;
                     scratch
                         .as_file()
                         .set_permissions(fs::metadata(&index)?.permissions())?;
                     scratch.write_all(&retained)?;
                     Some(scratch)
-                } else {
-                    None
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
         files::remove_file(&session.path)?;

@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::{fs, iter};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -115,15 +115,22 @@ fn load_or_plan_journal(data: &Path, store: &Store) -> Result<Journal> {
             .enumerate()
             .map(|(index, event)| (event.id.clone(), index))
             .collect();
-        let mut done = vec![false; events.len()];
+        let mut visits = vec![Visit::Unvisited; events.len()];
         let mut event_ids: HashMap<String, String> = HashMap::new();
         for index in 0..events.len() {
             let mut pending = Vec::new();
             let mut current = Some(index);
             while let Some(next) = current {
-                if done[next] {
-                    break;
+                match visits[next] {
+                    Visit::Done => break,
+                    Visit::Visiting => bail!(
+                        "session {} contains a cycle at event {}",
+                        session.id,
+                        events[next].id
+                    ),
+                    Visit::Unvisited => {}
                 }
+                visits[next] = Visit::Visiting;
                 pending.push(next);
                 current = events[next]
                     .parent
@@ -143,7 +150,7 @@ fn load_or_plan_journal(data: &Path, store: &Store) -> Result<Journal> {
                 if id != old {
                     event_ids.insert(old, id);
                 }
-                done[next] = true;
+                visits[next] = Visit::Done;
             }
         }
         if !event_ids.is_empty() {
@@ -157,6 +164,18 @@ fn load_or_plan_journal(data: &Path, store: &Store) -> Result<Journal> {
     Ok(journal)
 }
 
+fn remap_id(id: &mut String, session: &str, journal: &Journal) -> bool {
+    let Some(mapped) = journal
+        .events
+        .get(session)
+        .and_then(|events| events.get(id))
+    else {
+        return false;
+    };
+    id.clone_from(mapped);
+    true
+}
+
 fn apply(store: &Store, cursors: &Cursors, journal: &Journal) -> Result<usize> {
     let files = store.session_files()?;
     for session in &files {
@@ -164,25 +183,15 @@ fn apply(store: &Store, cursors: &Cursors, journal: &Journal) -> Result<usize> {
             let mut changed = false;
             if let Some(parent) = &mut record.parent
                 && let Some(id) = &mut parent.event
-                && let Some(mapped) = journal
-                    .events
-                    .get(&parent.session)
-                    .and_then(|events| events.get(id))
             {
-                id.clone_from(mapped);
-                changed = true;
+                changed |= remap_id(id, &parent.session, journal);
             }
             if let Some(id) = record
                 .link
                 .as_mut()
                 .and_then(|link| link.exported_leaf.as_mut())
-                && let Some(mapped) = journal
-                    .events
-                    .get(&session.id)
-                    .and_then(|events| events.get(id))
             {
-                id.clone_from(mapped);
-                changed = true;
+                changed |= remap_id(id, &session.id, journal);
             }
             if changed {
                 store.replace_record(&session.id, &name, &record)?;
@@ -198,22 +207,9 @@ fn apply(store: &Store, cursors: &Cursors, journal: &Journal) -> Result<usize> {
             let mut changed = false;
             for event in &mut events {
                 changed |= event.body.replace_legacy_call_id();
-                if let Some(mapped) = journal
-                    .events
-                    .get(&session.id)
-                    .and_then(|events| events.get(&event.id))
-                {
-                    event.id.clone_from(mapped);
-                    changed = true;
-                }
-                if let Some(parent) = &mut event.parent
-                    && let Some(mapped) = journal
-                        .events
-                        .get(&session.id)
-                        .and_then(|events| events.get(parent))
-                {
-                    parent.clone_from(mapped);
-                    changed = true;
+                changed |= remap_id(&mut event.id, &session.id, journal);
+                if let Some(parent) = &mut event.parent {
+                    changed |= remap_id(parent, &session.id, journal);
                 }
             }
             if changed {
@@ -245,7 +241,7 @@ fn matching_prefix<'a>(
 }
 
 fn replay_branches(session: &Session) -> Vec<Vec<&Event>> {
-    std::iter::once(session.path())
+    iter::once(session.path())
         .chain(session.branches())
         .map(|path| replay::events(&path))
         .collect()
@@ -261,7 +257,8 @@ fn merge_forks(store: &Store) -> Result<usize> {
         .filter(|(_, meta)| meta.parent.is_some())
         .map(|(id, _)| id.clone())
         .collect();
-    forks.sort_by_cached_key(|id| Reverse(depth(id, &metas)));
+    let depths = session_depths(&metas)?;
+    forks.sort_by_key(|id| Reverse(depths[id]));
     let mut merged = 0;
     for id in forks {
         let parent_id = metas[&id]
@@ -357,19 +354,19 @@ fn correct_projects(store: &Store) -> Result<usize> {
             .filter_map(|project| project.remote.as_deref())
             .filter(|candidate| candidate.eq_ignore_ascii_case(remote))
             .collect();
-        if candidates.len() == 1 {
-            let candidate = *candidates.iter().next().unwrap();
-            if candidate != remote {
-                identity.remote = Some(candidate.to_owned());
-                store.record(
-                    &session.id,
-                    &Record {
-                        project: Some(identity),
-                        ..Record::default()
-                    },
-                )?;
-                changed += 1;
-            }
+        let mut candidates = candidates.into_iter();
+        if let (Some(candidate), None) = (candidates.next(), candidates.next())
+            && candidate != remote
+        {
+            identity.remote = Some(candidate.to_owned());
+            store.record(
+                &session.id,
+                &Record {
+                    project: Some(identity),
+                    ..Record::default()
+                },
+            )?;
+            changed += 1;
         }
     }
 
@@ -408,10 +405,11 @@ fn convert_layout(data: &Path, store: &Store) -> Result<usize> {
     }
     let mut ids = HashMap::new();
     for old in metas.keys() {
-        new_id(old, &metas, &mut ids);
+        new_id(old, &metas, &mut ids)?;
     }
+    let depths = session_depths(&metas)?;
     let mut order: Vec<&String> = metas.keys().collect();
-    order.sort_by_cached_key(|old| Reverse(depth(old, &metas)));
+    order.sort_by_key(|old| Reverse(depths[*old]));
     for old in &order {
         let meta = &metas[*old];
         let migrated = SessionMeta {
@@ -428,7 +426,7 @@ fn convert_layout(data: &Path, store: &Store) -> Result<usize> {
                 .iter()
                 .cloned()
                 .map(|mut link| {
-                    link.host = store.host().to_owned();
+                    store.host().clone_into(&mut link.host);
                     link
                 })
                 .collect(),
@@ -479,41 +477,96 @@ fn written(store: &Store, meta: &SessionMeta, events: &[Event]) -> Result<bool> 
         }))
 }
 
-// The deterministic id the session would have been created with, or one derived from its old id when no link tells
-fn new_id(old: &str, metas: &HashMap<String, SessionMeta>, ids: &mut HashMap<String, String>) {
-    if ids.contains_key(old) {
-        return;
-    }
-    let meta = &metas[old];
-    let id = match &meta.parent {
-        Some(parent) => meta
-            .links
-            .iter()
-            .find(|link| !link.native_id.is_empty())
-            .map(|link| {
-                let from = if metas.contains_key(&parent.session) {
-                    new_id(&parent.session, metas, ids);
-                    &ids[&parent.session]
-                } else {
-                    &parent.session
-                };
-                session_id::forked(from, parent.event.as_deref(), link.agent, &link.native_id)
-            }),
-        None => meta
-            .links
-            .iter()
-            .find(|link| link.direction == Direction::Import && !link.native_id.is_empty())
-            .map(|link| session_id::imported(link.agent, &link.native_id)),
-    };
-    ids.insert(
-        old.to_owned(),
-        id.unwrap_or_else(|| session_id::legacy(old)),
-    );
+#[derive(Clone, Copy)]
+enum Visit {
+    Unvisited,
+    Visiting,
+    Done,
 }
 
-fn depth(old: &str, metas: &HashMap<String, SessionMeta>) -> usize {
-    match metas[old].parent.as_ref() {
-        Some(parent) if metas.contains_key(&parent.session) => 1 + depth(&parent.session, metas),
-        _ => 0,
+// The deterministic id the session would have been created with, or one derived from its old id when no link tells
+fn new_id(
+    start: &str,
+    metas: &HashMap<String, SessionMeta>,
+    ids: &mut HashMap<String, String>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    let mut visiting = HashSet::new();
+    let mut current = Some(start);
+    while let Some(old) = current {
+        if ids.contains_key(old) {
+            break;
+        }
+        if !visiting.insert(old) {
+            bail!("session {old} contains a parent cycle");
+        }
+        pending.push(old);
+        current = metas[old]
+            .parent
+            .as_ref()
+            .map(|parent| parent.session.as_str())
+            .filter(|parent| metas.contains_key(*parent));
     }
+    for old in pending.into_iter().rev() {
+        let meta = &metas[old];
+        let id = meta.parent.as_ref().map_or_else(
+            || {
+                meta.links
+                    .iter()
+                    .find(|link| link.direction == Direction::Import && !link.native_id.is_empty())
+                    .map(|link| session_id::imported(link.agent, &link.native_id))
+            },
+            |parent| {
+                meta.links
+                    .iter()
+                    .find(|link| !link.native_id.is_empty())
+                    .map(|link| {
+                        let from = ids.get(&parent.session).unwrap_or(&parent.session);
+                        session_id::forked(
+                            from,
+                            parent.event.as_deref(),
+                            link.agent,
+                            &link.native_id,
+                        )
+                    })
+            },
+        );
+        ids.insert(
+            old.to_owned(),
+            id.unwrap_or_else(|| session_id::legacy(old)),
+        );
+    }
+    Ok(())
+}
+
+fn session_depths(metas: &HashMap<String, SessionMeta>) -> Result<HashMap<String, usize>> {
+    let mut depths: HashMap<String, usize> = HashMap::with_capacity(metas.len());
+    for start in metas.keys() {
+        let mut pending = Vec::new();
+        let mut visiting = HashSet::new();
+        let mut current = Some(start.as_str());
+        while let Some(id) = current {
+            if depths.contains_key(id) {
+                break;
+            }
+            if !visiting.insert(id) {
+                bail!("session {id} contains a parent cycle");
+            }
+            pending.push(id);
+            current = metas[id]
+                .parent
+                .as_ref()
+                .map(|parent| parent.session.as_str())
+                .filter(|parent| metas.contains_key(*parent));
+        }
+        for id in pending.into_iter().rev() {
+            let depth = metas[id]
+                .parent
+                .as_ref()
+                .and_then(|parent| depths.get(&parent.session))
+                .map_or(0, |parent_depth| parent_depth + 1);
+            depths.insert(id.to_owned(), depth);
+        }
+    }
+    Ok(depths)
 }

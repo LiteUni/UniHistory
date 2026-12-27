@@ -17,7 +17,7 @@ const PROVIDERS: [Agent; 5] = [
     Agent::Omp,
 ];
 
-/// A supported Paseo agent and the provider session it wraps
+/// A supported Paseo agent and the provider session it wraps.
 #[derive(Clone, Debug)]
 pub struct PaseoAgent {
     /// The Paseo agent id.
@@ -34,23 +34,28 @@ pub struct PaseoAgent {
     pub title: Option<String>,
 }
 
-/// Paseo agents grouped by whether Paseo opens them
-#[derive(Default)]
+/// Paseo agents grouped by whether Paseo opens them.
+#[derive(Debug, Default)]
 pub struct PaseoAgents {
-    /// Agents Paseo opens
+    /// Agents Paseo opens.
     pub active: Vec<PaseoAgent>,
-    /// Agents archived or of a provider Paseo has turned off, which baton leaves alone
+    /// Agents archived or of a provider Paseo has turned off, which baton leaves alone.
     pub inactive: Vec<PaseoAgent>,
 }
 
 /// Paseo's on-disk registrations and command-line operations.
+#[derive(Debug)]
 pub struct Paseo {
     home: PathBuf,
     providers: Vec<Agent>,
 }
 
 impl Paseo {
-    /// Uses the given Paseo home directory, reading which providers its settings turn on
+    /// Uses the given Paseo home directory, reading which providers its settings turn on.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `config.json` exists and cannot be read or parsed as JSON.
     pub fn open(home: PathBuf) -> Result<Self> {
         let path = home.join("config.json");
         let settings: Value = match fs::read(&path) {
@@ -62,7 +67,7 @@ impl Paseo {
         let providers = PROVIDERS
             .into_iter()
             .filter(|provider| {
-                // Paseo ships Oh My Pi turned off
+                // Paseo ships Oh My Pi turned off.
                 settings["agents"]["providers"][provider.name()]["enabled"]
                     .as_bool()
                     .unwrap_or(*provider != Agent::Omp)
@@ -72,12 +77,17 @@ impl Paseo {
         Ok(Self { home, providers })
     }
 
-    /// The supported providers this Paseo has turned on
+    /// The supported providers this Paseo has turned on.
+    #[must_use]
     pub fn providers(&self) -> &[Agent] {
         &self.providers
     }
 
     /// Finds the home selected by Paseo's environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user's home directory cannot be determined or if `PASEO_HOME` cannot be expanded.
     pub fn default_home() -> Result<PathBuf> {
         match files::env_dir("PASEO_HOME") {
             Some(home) if home == Path::new("~") => files::home(),
@@ -89,7 +99,11 @@ impl Paseo {
         }
     }
 
-    /// Discovers supported agents at one directory level and sorts them into active and inactive ones
+    /// Discovers supported agents at one directory level and sorts them into active and inactive ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the agents directory or any JSON record inside it cannot be read.
     pub fn discover(&self) -> Result<PaseoAgents> {
         let mut result = PaseoAgents::default();
         for path in files::read_dir(&self.home.join("agents"))? {
@@ -157,11 +171,13 @@ impl Paseo {
     }
 
     /// Whether Paseo supports registering this provider through baton.
+    #[must_use]
     pub fn supports(agent: Agent) -> bool {
         PROVIDERS.contains(&agent)
     }
 
     /// The Paseo handle for a provider session.
+    #[must_use]
     pub fn handle(agent: Agent, native: &NativeSession) -> String {
         match agent {
             Agent::Pi | Agent::Omp => native.path.to_string_lossy().into_owned(),
@@ -170,6 +186,11 @@ impl Paseo {
     }
 
     /// Whether the Paseo daemon is available.
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "Keeps method call syntax consistent with stateful Paseo operations."
+    )]
     pub fn available(&self) -> bool {
         program::command("paseo")
             .args(["ls", "--json"])
@@ -178,6 +199,14 @@ impl Paseo {
     }
 
     /// Registers a provider session, returning the Paseo id.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if launching `paseo` fails, the command exits unsuccessfully, or its JSON output lacks `agentId`.
+    #[expect(
+        clippy::unused_self,
+        reason = "Keeps method call syntax consistent with stateful Paseo operations."
+    )]
     pub fn register(
         &self,
         agent: Agent,
@@ -220,6 +249,14 @@ impl Paseo {
     }
 
     /// Deletes a Paseo registration without removing the provider session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if launching `paseo delete` fails or the command exits unsuccessfully.
+    #[expect(
+        clippy::unused_self,
+        reason = "Keeps method call syntax consistent with stateful Paseo operations."
+    )]
     pub fn delete(&self, id: &str) -> Result<()> {
         let output = program::command("paseo")
             .args(["delete", id])
@@ -235,6 +272,11 @@ impl Paseo {
     }
 
     /// Builds the command that opens a Paseo agent.
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "Keeps method call syntax consistent with stateful Paseo operations."
+    )]
     pub fn open_command(&self, id: &str) -> Command {
         let mut command = program::command("paseo");
         command.args(["agent", "open", id]);
@@ -242,6 +284,11 @@ impl Paseo {
     }
 
     /// Makes a registry link for an agent and its provider session.
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "Keeps method call syntax consistent with stateful Paseo operations."
+    )]
     pub fn link(
         &self,
         host: &str,
@@ -268,7 +315,11 @@ impl Paseo {
         }
     }
 
-    /// Reads the persisted record of a newly registered agent
+    /// Reads the persisted record of a newly registered agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the agents directory or matching record cannot be read, or if no active record exists for `id`.
     pub fn record(&self, id: &str) -> Result<PaseoAgent> {
         let filename = format!("{id}.json");
         let mut agents = PaseoAgents::default();

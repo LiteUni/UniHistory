@@ -5,7 +5,7 @@ use baton_core::replay::{Model, Models};
 use baton_core::{Blobs, Body, Event, Image, ToolCall, ToolResult, time};
 use serde_json::{Value, json};
 
-use super::parser::SYNTHETIC_PREFIX;
+use crate::dsh::parser::SYNTHETIC_PREFIX;
 use crate::support::model::provider_and_id;
 use crate::support::unit::{self, Unit};
 use crate::support::{files, identifiers, json};
@@ -83,18 +83,18 @@ impl<'a> EventWriter<'a> {
                     for event in run {
                         match &event.body {
                             Body::Assistant(assistant) => {
-                                blocks.push(json!({"type": "text", "text": assistant.text}))
+                                blocks.push(json!({"type": "text", "text": assistant.text}));
                             }
                             Body::ToolCall(call) => {
                                 blocks.push(call_block(call));
                                 pending.push(call);
                             }
-                            _ => unreachable!(),
+                            _ => {}
                         }
                     }
                     self.assistant_message(
-                        identifiers::uuid_v4(),
-                        blocks,
+                        &identifiers::uuid_v4(),
+                        &blocks,
                         !pending.is_empty(),
                         model,
                     );
@@ -110,24 +110,20 @@ impl<'a> EventWriter<'a> {
                     } else {
                         self.close_step(&mut pending);
                         self.open_step();
-                        let synthetic;
-                        let call = if let Some(call) = calls.get(result.call_id.as_str()) {
-                            *call
-                        } else {
-                            synthetic = ToolCall {
+                        let id = format!("{SYNTHETIC_PREFIX}{}", identifiers::uuid_v4());
+                        let model = self.models.at(event);
+                        let mut emit = |call: &ToolCall| -> Result<()> {
+                            self.assistant_message(&id, &[call_block(call)], true, model);
+                            self.tool_result(call, result)
+                        };
+                        match calls.get(result.call_id.as_str()) {
+                            Some(&call) => emit(call)?,
+                            None => emit(&ToolCall {
                                 call_id: result.call_id.clone(),
                                 name: "unknown".into(),
                                 input: json!({}),
-                            };
-                            &synthetic
-                        };
-                        self.assistant_message(
-                            format!("{SYNTHETIC_PREFIX}{}", identifiers::uuid_v4()),
-                            vec![call_block(call)],
-                            true,
-                            self.models.at(event),
-                        );
-                        self.tool_result(call, result)?;
+                            })?,
+                        }
                     }
                 }
                 Unit::Compaction(event, summary) => {
@@ -164,11 +160,12 @@ impl<'a> EventWriter<'a> {
         kind: &str,
         data: Value,
         surface_op: Option<Value>,
-        source_seqs: Option<Vec<usize>>,
+        source_seqs: Option<&[usize]>,
     ) -> usize {
         let seq = self.seq;
         self.seq += 1;
-        let mut event = json!({"type": kind, "seq": seq, "time": self.time, "data": data});
+        let mut event = json!({"type": kind, "seq": seq, "time": self.time});
+        event["data"] = data;
         if let Some(op) = surface_op {
             event["surfaceOp"] = op;
         }
@@ -240,8 +237,8 @@ impl<'a> EventWriter<'a> {
 
     fn assistant_message(
         &mut self,
-        id: String,
-        blocks: Vec<Value>,
+        id: &str,
+        blocks: &[Value],
         has_calls: bool,
         model: Option<Model<'_>>,
     ) {
@@ -295,10 +292,11 @@ impl<'a> EventWriter<'a> {
     fn compaction(&mut self, summary: &str, model: Option<Model<'_>>) {
         let id = identifiers::uuid_v4();
         let message = json!({"id": identifiers::uuid_v4(), "role": "user", "source": {"kind": "compact-checkpoint", "compactionId": id}, "content": [{"type": "text", "text": CHECKPOINT_PREAMBLE}, {"type": "text", "text": summary}, {"type": "text", "text": "</compacted-summary>"}]});
-        if self.surface.is_empty() {
+        let Some((&first, rest)) = self.surface.split_first() else {
             self.append_surface("user/message", message);
             return;
-        }
+        };
+        let last = rest.last().copied().unwrap_or(first);
 
         let start = self.push(
             "compaction/start",
@@ -306,8 +304,6 @@ impl<'a> EventWriter<'a> {
             None,
             None,
         );
-        let first = self.surface[0];
-        let last = *self.surface.last().expect("surface is not empty");
         let (provider, model) = provider_and_id(model);
         let summary_seq = self.push(
             "compaction/summary",
@@ -318,7 +314,7 @@ impl<'a> EventWriter<'a> {
         let mut sources = vec![start, summary_seq];
         sources.extend(&self.surface);
         let op = json!({"op": "replace", "startSeq": first, "endSeq": last});
-        let checkpoint = self.push("user/message", message, Some(op), Some(sources));
+        let checkpoint = self.push("user/message", message, Some(op), Some(&sources));
         self.surface.clear();
         self.surface.push(checkpoint);
         self.push(
@@ -335,10 +331,16 @@ fn call_block(call: &ToolCall) -> Value {
 }
 
 fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    let be_u16 =
-        |offset| Some(u16::from_be_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?) as u32);
-    let le_u16 =
-        |offset| Some(u16::from_le_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?) as u32);
+    let be_u16 = |offset| {
+        Some(u32::from(u16::from_be_bytes(
+            bytes.get(offset..offset + 2)?.try_into().ok()?,
+        )))
+    };
+    let le_u16 = |offset| {
+        Some(u32::from(u16::from_le_bytes(
+            bytes.get(offset..offset + 2)?.try_into().ok()?,
+        )))
+    };
 
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(12..16) == Some(b"IHDR") {
         let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);

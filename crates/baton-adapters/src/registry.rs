@@ -11,6 +11,10 @@ use crate::{
 /// The source of `agent`'s sessions at the agent's default location, honoring the agent's own environment overrides such as `CODEX_HOME`.
 ///
 /// Every agent but Paseo, which keeps no sessions of its own, has one; the source is boxed because the agent is usually only known at run time.
+///
+/// # Errors
+///
+/// Returns an error if locating the agent's default directory fails or if `agent` is [`Agent::Paseo`].
 pub fn source(agent: Agent) -> Result<Box<dyn Source>> {
     let source: Box<dyn Source> = match agent {
         Agent::AntigravityDesktop => Box::new(AntigravityDesktopAdapter::new(
@@ -27,6 +31,10 @@ pub fn source(agent: Agent) -> Result<Box<dyn Source>> {
 }
 
 /// The adapter that also writes `agent`'s sessions, at the agent's default location; fails for agents baton can only read, and for Paseo.
+///
+/// # Errors
+///
+/// Returns an error if locating the agent's default directory fails or if `agent` is read-only or [`Agent::Paseo`].
 pub fn adapter(agent: Agent) -> Result<Box<dyn Adapter>> {
     let adapter: Box<dyn Adapter> = match agent {
         Agent::Pi | Agent::Omp => Box::new(PiAdapter::new(agent, PiAdapter::default_root(agent)?)),
@@ -53,7 +61,7 @@ pub fn adapter(agent: Agent) -> Result<Box<dyn Adapter>> {
         }
         Agent::Cursor => Box::new(CursorAdapter::new(CursorAdapter::default_root()?)),
         Agent::Dsh => Box::new(DshAdapter::new(DshAdapter::default_home()?)),
-        // RikkaHub keeps its conversations on the phone, so only a backup handed to the adapter holds any
+        // RikkaHub keeps its conversations on the phone, so only a backup handed to the adapter holds any.
         Agent::Rikkahub => Box::new(RikkahubAdapter::new(None)),
         Agent::Zcode => Box::new(ZcodeAdapter::new(
             ZcodeAdapter::default_db()?,

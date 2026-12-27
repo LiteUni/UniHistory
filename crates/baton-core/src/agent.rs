@@ -1,6 +1,18 @@
 use std::{fmt, str};
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Error returned when parsing an unknown agent name.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("unknown agent `{value}`, expected one of: {}", agent_names())]
+pub struct ParseAgentError {
+    value: String,
+}
+
+fn agent_names() -> String {
+    Agent::ALL.map(Agent::name).join(", ")
+}
 
 /// A coding agent whose sessions baton reads, and writes unless it can only read them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,7 +64,7 @@ pub enum Agent {
     CursorIde,
     /// [Paseo](https://github.com/getpaseo/paseo), which registers sessions from other agents.
     Paseo,
-    /// [RikkaHub](https://github.com/rikkahub/rikkahub), an Android app whose backups baton reads conversations from and adds them to
+    /// [RikkaHub](https://github.com/rikkahub/rikkahub), an Android app whose backups baton reads conversations from and adds them to.
     Rikkahub,
     /// [ZCode](https://github.com/zai-org/ZCode), which keeps sessions in its SQLite database `~/.zcode/cli/db/db.sqlite`.
     Zcode,
@@ -60,82 +72,82 @@ pub enum Agent {
 
 impl Agent {
     /// Every supported agent, in the order imports visit them.
-    pub const ALL: [Agent; 25] = [
-        Agent::Pi,
-        Agent::Omp,
-        Agent::Claude,
-        Agent::Codex,
-        Agent::Opencode,
-        Agent::Kilo,
-        Agent::Hermes,
-        Agent::Mastracode,
-        Agent::Devin,
-        Agent::Copilot,
-        Agent::Grok,
-        Agent::Openhands,
-        Agent::Vibe,
-        Agent::Qwen,
-        Agent::Kimi,
-        Agent::Muse,
-        Agent::Antigravity,
-        Agent::AntigravityDesktop,
-        Agent::AntigravityIde,
-        Agent::Cursor,
-        Agent::Dsh,
-        Agent::CursorIde,
-        Agent::Paseo,
-        Agent::Rikkahub,
-        Agent::Zcode,
+    pub const ALL: [Self; 25] = [
+        Self::Pi,
+        Self::Omp,
+        Self::Claude,
+        Self::Codex,
+        Self::Opencode,
+        Self::Kilo,
+        Self::Hermes,
+        Self::Mastracode,
+        Self::Devin,
+        Self::Copilot,
+        Self::Grok,
+        Self::Openhands,
+        Self::Vibe,
+        Self::Qwen,
+        Self::Kimi,
+        Self::Muse,
+        Self::Antigravity,
+        Self::AntigravityDesktop,
+        Self::AntigravityIde,
+        Self::Cursor,
+        Self::Dsh,
+        Self::CursorIde,
+        Self::Paseo,
+        Self::Rikkahub,
+        Self::Zcode,
     ];
 
-    /// The name used on the command line, in `agent:native_id` references and in stored events.
-    pub fn name(self) -> &'static str {
+    /// The name used on the command line, in `agent:native_id` references, and in stored events.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
         match self {
-            Agent::Pi => "pi",
-            Agent::Omp => "omp",
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-            Agent::Opencode => "opencode",
-            Agent::Kilo => "kilo",
-            Agent::Hermes => "hermes",
-            Agent::Mastracode => "mastracode",
-            Agent::Devin => "devin",
-            Agent::Copilot => "copilot",
-            Agent::Grok => "grok",
-            Agent::Openhands => "openhands",
-            Agent::Vibe => "vibe",
-            Agent::Qwen => "qwen",
-            Agent::Kimi => "kimi",
-            Agent::Muse => "muse",
-            Agent::Antigravity => "antigravity",
-            Agent::AntigravityDesktop => "antigravity-desktop",
-            Agent::AntigravityIde => "antigravity-ide",
-            Agent::Cursor => "cursor",
-            Agent::Dsh => "dsh",
-            Agent::CursorIde => "cursor-ide",
-            Agent::Paseo => "paseo",
-            Agent::Rikkahub => "rikkahub",
-            Agent::Zcode => "zcode",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Opencode => "opencode",
+            Self::Kilo => "kilo",
+            Self::Hermes => "hermes",
+            Self::Mastracode => "mastracode",
+            Self::Devin => "devin",
+            Self::Copilot => "copilot",
+            Self::Grok => "grok",
+            Self::Openhands => "openhands",
+            Self::Vibe => "vibe",
+            Self::Qwen => "qwen",
+            Self::Kimi => "kimi",
+            Self::Muse => "muse",
+            Self::Antigravity => "antigravity",
+            Self::AntigravityDesktop => "antigravity-desktop",
+            Self::AntigravityIde => "antigravity-ide",
+            Self::Cursor => "cursor",
+            Self::Dsh => "dsh",
+            Self::CursorIde => "cursor-ide",
+            Self::Paseo => "paseo",
+            Self::Rikkahub => "rikkahub",
+            Self::Zcode => "zcode",
         }
     }
 }
 
 impl fmt::Display for Agent {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
     }
 }
 
 impl str::FromStr for Agent {
-    type Err = String;
+    type Err = ParseAgentError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Agent::ALL
+        Self::ALL
             .into_iter()
             .find(|agent| agent.name() == value)
-            .ok_or_else(|| {
-                let names = Agent::ALL.map(Agent::name).join(", ");
-                format!("unknown agent `{value}`, expected one of: {names}")
+            .ok_or_else(|| ParseAgentError {
+                value: value.to_owned(),
             })
     }
 }

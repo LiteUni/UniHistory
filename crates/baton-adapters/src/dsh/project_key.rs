@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-pub(super) fn project_key(cwd: &str) -> String {
+pub(super) fn encode(cwd: &str) -> String {
     let mut key = String::new();
     let mut separator = false;
     for unit in cwd.encode_utf16() {

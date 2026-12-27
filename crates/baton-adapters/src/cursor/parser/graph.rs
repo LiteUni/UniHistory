@@ -1,4 +1,4 @@
-// The agent graph Cursor keeps for a chat, alike in the CLI's stores and the editor's database: protobuf state and turns, with the model's history as JSON messages, all in blobs named by their SHA-256
+//! The agent graph Cursor keeps for a chat, alike in the CLI's stores and the editor's database: protobuf state and turns, with the model's history as JSON messages, all in blobs named by their SHA-256.
 
 use std::collections::{HashMap, VecDeque};
 use std::str;
@@ -11,7 +11,7 @@ use crate::support::normalize::{self, Content};
 use crate::support::protobuf::Message;
 use crate::support::{images, json, uri};
 
-// Loads a blob by its lowercase hex id
+// Loads a blob by its lowercase hex id.
 pub(in crate::cursor) type Load<'a> = dyn Fn(&str) -> Result<Vec<u8>> + 'a;
 
 pub(in crate::cursor) struct Graph {
@@ -20,15 +20,15 @@ pub(in crate::cursor) struct Graph {
     pub(in crate::cursor) created: Option<String>,
 }
 
-// The chat whose latest `ConversationStateStructure` is `root`; `created` is the creation time in milliseconds its store records, if any
+// The chat whose latest `ConversationStateStructure` is `root`; `created` is the creation time in milliseconds its store records, if any.
 pub(in crate::cursor) fn read(
     root: &[u8],
     created: Option<i64>,
-    load: &Load,
+    load: &Load<'_>,
     blobs: &Blobs,
 ) -> Result<Graph> {
     let state = Message::parse(root)?;
-    let created = created.or_else(|| state.varint(26).map(|millis| millis as i64));
+    let created = created.or_else(|| state.varint(26).map(u64::cast_signed));
     let mut reader = Reader {
         load,
         blobs,
@@ -38,7 +38,7 @@ pub(in crate::cursor) fn read(
         model: None,
         drafts: Vec::new(),
     };
-    // The model's history starts after the last compaction; the archives keep what each one replaced
+    // The model's history starts after the last compaction; the archives keep what each one replaced.
     let mut archives = state.repeated(13).collect::<Vec<_>>();
     if let Some(legacy) = state.bytes(11)
         && !archives.contains(&legacy)
@@ -76,22 +76,22 @@ pub(in crate::cursor) fn read(
     })
 }
 
-// When the turns of a chat say its messages and tool calls happened, in milliseconds
+// When the turns of a chat say its messages and tool calls happened, in milliseconds.
 #[derive(Default)]
 struct Times {
-    // By the request id a user message shares with its turn
+    // By the request id a user message shares with its turn.
     users: HashMap<String, i64>,
-    // The start of each assistant reply of a turn, in order
+    // The start of each assistant reply of a turn, in order.
     replies: HashMap<String, VecDeque<Option<i64>>>,
-    // The start and the end of each tool call
+    // The start and the end of each tool call.
     calls: HashMap<String, (Option<i64>, Option<i64>)>,
 }
 
-fn times(state: &Message, load: &Load) -> Result<Times> {
+fn times(state: &Message<'_>, load: &Load<'_>) -> Result<Times> {
     let mut times = Times::default();
     for turn in state.repeated(8) {
         let bytes = load(&base16ct::lower::encode_string(turn))?;
-        // Shell turns, the user's own `!` commands, never reach the model
+        // Shell turns, the user's own `!` commands, never reach the model.
         let Some(agent) = Message::parse(&bytes)?.message(1) else {
             continue;
         };
@@ -99,14 +99,14 @@ fn times(state: &Message, load: &Load) -> Result<Times> {
         if let Some(user) = agent.bytes(1) {
             let user = load(&base16ct::lower::encode_string(user))?;
             if let Some(started) = Message::parse(&user)?.varint(25) {
-                times.users.insert(request.clone(), started as i64);
+                times.users.insert(request.clone(), started.cast_signed());
             }
         }
         for step in agent.repeated(2) {
             let step = load(&base16ct::lower::encode_string(step))?;
             let step = Message::parse(&step)?;
             if let Some(reply) = step.message(1) {
-                let started = reply.varint(2).map(|millis| millis as i64);
+                let started = reply.varint(2).map(u64::cast_signed);
                 times
                     .replies
                     .entry(request.clone())
@@ -116,7 +116,7 @@ fn times(state: &Message, load: &Load) -> Result<Times> {
             if let Some(call) = step.message(2)
                 && let Some(id) = call.string(57)
             {
-                let millis = |field| call.varint(field).map(|millis| millis as i64);
+                let millis = |field| call.varint(field).map(u64::cast_signed);
                 times.calls.insert(id.to_owned(), (millis(59), millis(60)));
             }
         }
@@ -128,9 +128,9 @@ struct Reader<'a> {
     load: &'a Load<'a>,
     blobs: &'a Blobs,
     times: Times,
-    // The request id of the last user message, whose turn holds the replies that follow
+    // The request id of the last user message, whose turn holds the replies that follow.
     turn: Option<String>,
-    // The time of the last event in milliseconds, which events without a time of their own take
+    // The time of the last event in milliseconds, which events without a time of their own take.
     clock: i64,
     model: Option<String>,
     drafts: Vec<Draft>,
@@ -144,14 +144,11 @@ impl Reader<'_> {
         Ok((hex, message))
     }
 
-    // `archived` says whether summary messages are already covered by archives
+    // `archived` says whether summary messages are already covered by archives.
     fn message(&mut self, id: &[u8], archived: bool) -> Result<()> {
         let (id, message) = self.json(id)?;
         let options = &message["providerOptions"];
-        let parts = message["content"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let parts = message["content"].as_array().map_or(&[][..], Vec::as_slice);
         match message["role"].as_str() {
             Some("user") if options["baton"]["synthetic"] == true => {}
             Some("user") if options["cursor"]["isSummary"] == true => {
@@ -187,7 +184,7 @@ impl Reader<'_> {
 
     fn user(&mut self, id: &str, message: &Value, parts: &[Value]) -> Result<()> {
         let text = text(message);
-        // Cursor hands the model its environment, rules and skills as a user message of their own
+        // Cursor hands the model its environment, rules and skills as a user message of their own.
         if text.trim_start().starts_with("<user_info>") {
             return Ok(());
         }
@@ -299,7 +296,7 @@ impl Reader<'_> {
             .unwrap_or_default()
     }
 
-    // Times never go back, so an event the turns give no time takes the one before it
+    // Times never go back, so an event the turns give no time takes the one before it.
     fn push(&mut self, id: &str, millis: Option<i64>, body: Body) {
         if let Some(millis) = millis {
             self.clock = self.clock.max(millis);
@@ -312,18 +309,15 @@ impl Reader<'_> {
     }
 }
 
-// The text of a message, whose content is a string or a list of parts
+// The text of a message, whose content is a string or a list of parts.
 fn text(message: &Value) -> String {
     match &message["content"] {
         Value::String(text) => text.clone(),
-        content => json::texts(
-            content.as_array().map(Vec::as_slice).unwrap_or_default(),
-            &["text"],
-        ),
+        content => json::texts(content.as_array().map_or(&[][..], Vec::as_slice), &["text"]),
     }
 }
 
-// Cursor wraps what the user typed in a query tag, after a timestamp and before any context it attaches
+// Cursor wraps what the user typed in a query tag, after a timestamp and before any context it attaches.
 fn query(text: &str) -> String {
     let Some((_, inner)) = text.split_once("<user_query>") else {
         return text.to_owned();
@@ -335,7 +329,7 @@ fn query(text: &str) -> String {
     inner.strip_suffix('\n').unwrap_or(inner).to_owned()
 }
 
-// Image data as a data URL, as base64 or as the hex Cursor turns byte arrays into; links to remote images are left out
+// Image data as a data URL, as base64 or as the hex Cursor turns byte arrays into; links to remote images are left out.
 fn image(blobs: &Blobs, data: &Value, mime: &str) -> Result<Option<Image>> {
     let bytes = match data {
         Value::String(url) if url.starts_with("data:") => return images::from_data_url(blobs, url),

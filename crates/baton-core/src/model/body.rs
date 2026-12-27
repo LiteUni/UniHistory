@@ -6,7 +6,7 @@ use serde_json::Value;
 /// What an event says, stored as its `kind` and `payload` fields.
 ///
 /// Payloads keep only what every agent can represent, so that a session written to any agent reads back to the same bodies.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 pub enum Body {
     /// A message from the user.
@@ -21,14 +21,14 @@ pub enum Body {
     Compaction(Compaction),
     /// Reasoning of the assistant, kept but never written back to an agent.
     Thinking(Thinking),
-    /// Session facts such as model changes, as an object with a `type` field; never written back as events, but the models they name reach exports through [`Models`](crate::replay::Models)
+    /// Session facts such as model changes, as an object with a `type` field; never written back as events, but the models they name reach exports through [`Models`](crate::replay::Models).
     ///
     /// A meta event of type `reset` hides everything before it from exports, the way an Oh My Pi reset boundary does.
     Meta(Value),
 }
 
 /// An image stored in [`Blobs`](crate::Blobs).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Image {
     /// The SHA-256 the image is stored under.
     pub blob: String,
@@ -37,7 +37,7 @@ pub struct Image {
 }
 
 /// A message from the user, with its text blocks joined by newlines.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     /// The text of the message.
     pub text: String,
@@ -47,16 +47,16 @@ pub struct User {
 }
 
 /// One block of text from the assistant.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assistant {
     /// The text of the block.
     pub text: String,
 }
 
 /// A tool call made by the assistant, kept as history and never run again.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
-    /// The call id, limited to ASCII letters, digits, `_` and `-` so every provider accepts it.
+    /// The call id, limited to ASCII letters, digits, `_`, and `-` so every provider accepts it.
     pub call_id: String,
     /// The tool name.
     pub name: String,
@@ -65,7 +65,7 @@ pub struct ToolCall {
 }
 
 /// The result of a tool call, with its text blocks joined by newlines.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolResult {
     /// The id of the call this result answers.
     pub call_id: String,
@@ -79,7 +79,8 @@ pub struct ToolResult {
     pub is_error: bool,
 }
 
-/// Keeps nonempty ids of ASCII letters, digits, `_` and `-`, and replaces any other id with `call_` and 32 hex digits of its SHA-256, since replacing characters can make two ids equal
+/// Keeps nonempty ids of ASCII letters, digits, `_`, and `-`, and replaces any other id with `call_` and 32 hex digits of its SHA-256, since replacing characters can make two ids equal.
+#[must_use]
 pub fn portable_call_id(id: &str) -> String {
     if !id.is_empty()
         && id
@@ -92,7 +93,7 @@ pub fn portable_call_id(id: &str) -> String {
     }
 }
 
-/// The portable id of an older baton call id written by replacing the `|` pi and omp put between OpenAI call and item ids
+/// The portable id of an older baton call id written by replacing the `|` pi and omp put between `OpenAI` call and item ids.
 fn portable_legacy_call_id(id: &str) -> Option<String> {
     let (call_suffix, function) = id.strip_prefix("call_")?.split_once('_')?;
     let (prefix, suffix) = function.split_once('_')?;
@@ -109,14 +110,14 @@ fn portable_legacy_call_id(id: &str) -> Option<String> {
 }
 
 /// A summary that replaces everything before it in the model's context.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compaction {
     /// The summary text.
     pub summary: String,
 }
 
 /// Reasoning of the assistant.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thinking {
     /// The readable reasoning, empty when the provider only returned it encrypted.
     pub text: String,
@@ -128,8 +129,8 @@ pub struct Thinking {
 impl Body {
     pub(crate) fn replace_legacy_call_id(&mut self) -> bool {
         let id = match self {
-            Body::ToolCall(call) => &mut call.call_id,
-            Body::ToolResult(result) => &mut result.call_id,
+            Self::ToolCall(call) => &mut call.call_id,
+            Self::ToolResult(result) => &mut result.call_id,
             _ => return false,
         };
         if let Some(mapped) = portable_legacy_call_id(id) {
@@ -141,36 +142,38 @@ impl Body {
     }
 
     /// The `kind` the body is stored under, such as `tool_call`.
-    pub fn kind(&self) -> &'static str {
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
         match self {
-            Body::User(_) => "user",
-            Body::Assistant(_) => "assistant",
-            Body::ToolCall(_) => "tool_call",
-            Body::ToolResult(_) => "tool_result",
-            Body::Compaction(_) => "compaction",
-            Body::Thinking(_) => "thinking",
-            Body::Meta(_) => "meta",
+            Self::User(_) => "user",
+            Self::Assistant(_) => "assistant",
+            Self::ToolCall(_) => "tool_call",
+            Self::ToolResult(_) => "tool_result",
+            Self::Compaction(_) => "compaction",
+            Self::Thinking(_) => "thinking",
+            Self::Meta(_) => "meta",
         }
     }
 
-    pub(crate) fn replayable(&self) -> bool {
-        !matches!(self, Body::Thinking(_) | Body::Meta(_))
+    pub(crate) const fn replayable(&self) -> bool {
+        !matches!(self, Self::Thinking(_) | Self::Meta(_))
     }
 
     pub(crate) fn is_reset(&self) -> bool {
-        matches!(self, Body::Meta(meta) if meta["type"] == "reset")
+        matches!(self, Self::Meta(meta) if meta["type"] == "reset")
     }
 
-    /// The text of the body: message text, the tool name with its arguments, tool output, or the summary
+    /// The text of the body: message text, the tool name with its arguments, tool output, or the summary.
+    #[must_use]
     pub fn text(&self) -> Cow<'_, str> {
         match self {
-            Body::User(user) => Cow::Borrowed(&user.text),
-            Body::Assistant(assistant) => Cow::Borrowed(&assistant.text),
-            Body::ToolCall(call) => Cow::Owned(format!("{} {}", call.name, call.input)),
-            Body::ToolResult(result) => Cow::Borrowed(&result.text),
-            Body::Compaction(compaction) => Cow::Borrowed(&compaction.summary),
-            Body::Thinking(thinking) => Cow::Borrowed(&thinking.text),
-            Body::Meta(meta) => Cow::Owned(meta.to_string()),
+            Self::User(user) => Cow::Borrowed(&user.text),
+            Self::Assistant(assistant) => Cow::Borrowed(&assistant.text),
+            Self::ToolCall(call) => Cow::Owned(format!("{} {}", call.name, call.input)),
+            Self::ToolResult(result) => Cow::Borrowed(&result.text),
+            Self::Compaction(compaction) => Cow::Borrowed(&compaction.summary),
+            Self::Thinking(thinking) => Cow::Borrowed(&thinking.text),
+            Self::Meta(meta) => Cow::Owned(meta.to_string()),
         }
     }
 }

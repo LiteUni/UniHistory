@@ -2,4 +2,4 @@ mod adapter;
 mod parser;
 mod writer;
 
-pub use adapter::CodexAdapter;
+pub use self::adapter::CodexAdapter;

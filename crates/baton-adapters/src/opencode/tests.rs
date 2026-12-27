@@ -1,4 +1,4 @@
-// The bundle conversions are tested directly because the adapter itself needs a real `opencode` command
+// The bundle conversions are tested directly because the adapter itself needs a real `opencode` command.
 
 use std::path::Path;
 
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::opencode::writer::bundle::UNNAMED;
 use crate::opencode::{parser, writer};
 
-// What `opencode export` prints for a session with two steps, attachments, a failed and an unfinished tool, and a compaction
+// What `opencode export` prints for a session with two steps, attachments, a failed and an unfinished tool, and a compaction.
 fn exported() -> Value {
     let part = |kind: &str, fields: Value| {
         let mut part = json!({"id": format!("prt_{kind}"), "sessionID": "ses_x", "messageID": "msg_x", "type": kind});
@@ -234,7 +234,7 @@ fn written_bundles_read_back_unchanged() {
     assert_eq!(read.info.title, None, "a placeholder title is no title");
 }
 
-// What `opencode session export` prints on OpenCode 2 for a session with an image, a failed and an unfinished tool, a model switch and a compaction
+// What `opencode session export` prints on OpenCode 2 for a session with an image, a failed and an unfinished tool, a model switch and a compaction.
 fn transferred() -> Value {
     let at = |second: i64| json!({"created": 1_787_054_400_000_i64 + second * 1000, "completed": 1_787_054_400_000_i64 + second * 1000});
     json!({
@@ -363,42 +363,117 @@ fn written_v2_transfers_read_back_unchanged() {
     assert_eq!(read.info.cwd.as_deref(), Some("/work/demo"));
 }
 
+fn model_drafts(with_models: bool) -> Vec<Draft> {
+    let mut bodies = Vec::new();
+    for model in [
+        json!({"type": "model", "provider": "first", "model": "alpha"}),
+        json!({"type": "model", "model": "second/beta"}),
+        json!({"type": "model", "model": "unqualified"}),
+    ] {
+        if with_models {
+            bodies.push(Body::Meta(model));
+        }
+        bodies.push(Body::User(User {
+            text: "question".into(),
+            images: vec![],
+        }));
+        bodies.push(Body::Assistant(Assistant {
+            text: "answer".into(),
+        }));
+    }
+    bodies.push(Body::Compaction(Compaction {
+        summary: "summary".into(),
+    }));
+    bodies.push(Body::ToolResult(ToolResult {
+        call_id: "missing".into(),
+        text: "result".into(),
+        images: vec![],
+        is_error: false,
+    }));
+    bodies
+        .into_iter()
+        .map(|body| Draft {
+            timestamp: "2026-08-18T12:00:00.000Z".into(),
+            native_entry_id: None,
+            body,
+        })
+        .collect()
+}
+
+fn assert_model_messages(data: &Value, bundle: bool, with_models: bool) {
+    let messages = data["messages"].as_array().unwrap();
+    let (first_provider, first_id, second_provider, second_id, last_id) = if with_models {
+        ("first", "alpha", "second", "beta", "unqualified")
+    } else {
+        (
+            "<synthetic>",
+            "<synthetic>",
+            "<synthetic>",
+            "<synthetic>",
+            "<synthetic>",
+        )
+    };
+    if bundle {
+        assert_eq!(
+            messages[0]["info"]["model"],
+            json!({"providerID": first_provider, "modelID": first_id})
+        );
+        assert_eq!(messages[1]["info"]["providerID"], first_provider);
+        assert_eq!(messages[1]["info"]["modelID"], first_id);
+        assert_eq!(
+            messages[2]["info"]["model"],
+            json!({"providerID": second_provider, "modelID": second_id})
+        );
+        assert_eq!(messages[3]["info"]["providerID"], second_provider);
+        assert_eq!(messages[3]["info"]["modelID"], second_id);
+        assert_eq!(
+            messages[4]["info"]["model"],
+            json!({"providerID": "<synthetic>", "modelID": last_id})
+        );
+        assert_eq!(
+            messages[6]["info"]["model"],
+            json!({"providerID": "<synthetic>", "modelID": last_id})
+        );
+        for message in [&messages[5], &messages[7], &messages[8]] {
+            assert_eq!(message["info"]["providerID"], "<synthetic>");
+            assert_eq!(message["info"]["modelID"], last_id);
+        }
+        return;
+    }
+    assert_eq!(
+        messages[1]["model"],
+        json!({"providerID": first_provider, "id": first_id})
+    );
+    assert_eq!(
+        messages[3]["model"],
+        json!({"providerID": second_provider, "id": second_id})
+    );
+    for message in [&messages[5], &messages[7]] {
+        assert_eq!(
+            message["model"],
+            json!({"providerID": "<synthetic>", "id": last_id})
+        );
+    }
+    if with_models {
+        assert_eq!(
+            data["info"]["model"],
+            json!({"providerID": "<synthetic>", "id": "unqualified"})
+        );
+    } else {
+        assert!(data["info"].get("model").is_none());
+    }
+}
+
 fn model_round_trip(bundle: bool) {
     let dir = tempfile::tempdir().unwrap();
     let blobs = Blobs::new(dir.path().join("blobs"));
     for with_models in [true, false] {
-        let mut bodies = Vec::new();
-        for model in [
-            json!({"type": "model", "provider": "first", "model": "alpha"}),
-            json!({"type": "model", "model": "second/beta"}),
-            json!({"type": "model", "model": "unqualified"}),
-        ] {
-            if with_models {
-                bodies.push(Body::Meta(model));
-            }
-            bodies.push(Body::User(User {
-                text: "question".into(),
-                images: vec![],
-            }));
-            bodies.push(Body::Assistant(Assistant {
-                text: "answer".into(),
-            }));
-        }
-        bodies.push(Body::Compaction(Compaction {
-            summary: "summary".into(),
-        }));
-        bodies.push(Body::ToolResult(ToolResult {
-            call_id: "missing".into(),
-            text: "result".into(),
-            images: vec![],
-            is_error: false,
-        }));
-        let drafts = bodies.into_iter().map(|body| Draft {
-            timestamp: "2026-08-18T12:00:00.000Z".into(),
-            native_entry_id: None,
-            body,
-        });
-        let events = Event::chain(drafts, None, Agent::Opencode, "ses_models");
+        let events = Event::chain(
+            model_drafts(with_models),
+            None,
+            Agent::Opencode,
+            "ses_models",
+        );
         let path: Vec<&Event> = events.iter().collect();
         let replayed = replay::events(&path);
         let models = replay::Models::new(&path);
@@ -419,24 +494,23 @@ fn model_round_trip(bundle: bool) {
             let read = parser::transfer::parse(&data, &blobs).unwrap();
             (data, read)
         };
-        let expected = if with_models {
-            if bundle {
-                vec![
-                    json!({"type": "model", "provider": "first", "model": "alpha"}),
-                    json!({"type": "model", "provider": "second", "model": "beta"}),
-                    json!({"type": "model", "provider": "<synthetic>", "model": "unqualified"}),
-                ]
-            } else {
-                vec![
-                    json!({"type": "model", "model": "first/alpha"}),
-                    json!({"type": "model", "model": "second/beta"}),
-                    json!({"type": "model", "model": "<synthetic>/unqualified"}),
-                ]
+        let expected = match (with_models, bundle) {
+            (true, true) => vec![
+                json!({"type": "model", "provider": "first", "model": "alpha"}),
+                json!({"type": "model", "provider": "second", "model": "beta"}),
+                json!({"type": "model", "provider": "<synthetic>", "model": "unqualified"}),
+            ],
+            (true, false) => vec![
+                json!({"type": "model", "model": "first/alpha"}),
+                json!({"type": "model", "model": "second/beta"}),
+                json!({"type": "model", "model": "<synthetic>/unqualified"}),
+            ],
+            (false, true) => {
+                vec![json!({"type": "model", "provider": "<synthetic>", "model": "<synthetic>"})]
             }
-        } else if bundle {
-            vec![json!({"type": "model", "provider": "<synthetic>", "model": "<synthetic>"})]
-        } else {
-            vec![json!({"type": "model", "model": "<synthetic>/<synthetic>"})]
+            (false, false) => {
+                vec![json!({"type": "model", "model": "<synthetic>/<synthetic>"})]
+            }
         };
         let actual: Vec<Value> = read
             .drafts
@@ -447,67 +521,7 @@ fn model_round_trip(bundle: bool) {
             })
             .collect();
         assert_eq!(actual, expected);
-        let messages = data["messages"].as_array().unwrap();
-        let (first_provider, first_id, second_provider, second_id, last_id) = if with_models {
-            ("first", "alpha", "second", "beta", "unqualified")
-        } else {
-            (
-                "<synthetic>",
-                "<synthetic>",
-                "<synthetic>",
-                "<synthetic>",
-                "<synthetic>",
-            )
-        };
-        if bundle {
-            assert_eq!(
-                messages[0]["info"]["model"],
-                json!({"providerID": first_provider, "modelID": first_id})
-            );
-            assert_eq!(messages[1]["info"]["providerID"], first_provider);
-            assert_eq!(messages[1]["info"]["modelID"], first_id);
-            assert_eq!(
-                messages[2]["info"]["model"],
-                json!({"providerID": second_provider, "modelID": second_id})
-            );
-            assert_eq!(messages[3]["info"]["providerID"], second_provider);
-            assert_eq!(messages[3]["info"]["modelID"], second_id);
-            assert_eq!(
-                messages[4]["info"]["model"],
-                json!({"providerID": "<synthetic>", "modelID": last_id})
-            );
-            assert_eq!(
-                messages[6]["info"]["model"],
-                json!({"providerID": "<synthetic>", "modelID": last_id})
-            );
-            for message in [&messages[5], &messages[7], &messages[8]] {
-                assert_eq!(message["info"]["providerID"], "<synthetic>");
-                assert_eq!(message["info"]["modelID"], last_id);
-            }
-        } else {
-            assert_eq!(
-                messages[1]["model"],
-                json!({"providerID": first_provider, "id": first_id})
-            );
-            assert_eq!(
-                messages[3]["model"],
-                json!({"providerID": second_provider, "id": second_id})
-            );
-            for message in [&messages[5], &messages[7]] {
-                assert_eq!(
-                    message["model"],
-                    json!({"providerID": "<synthetic>", "id": last_id})
-                );
-            }
-            if with_models {
-                assert_eq!(
-                    data["info"]["model"],
-                    json!({"providerID": "<synthetic>", "id": "unqualified"})
-                );
-            } else {
-                assert!(data["info"].get("model").is_none());
-            }
-        }
+        assert_model_messages(&data, bundle, with_models);
     }
 }
 

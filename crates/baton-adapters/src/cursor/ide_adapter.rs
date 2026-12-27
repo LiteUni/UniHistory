@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 use baton_core::{
@@ -13,17 +13,23 @@ use crate::support::{files, images, json, sqlite, uri};
 /// Chats of the [Cursor](https://cursor.com/) editor: composers in its global state database, `User/globalStorage/state.vscdb` in the editor's user data directory.
 ///
 /// baton reads them but cannot write them: the running editor rewrites that database from memory, and no command opens a given chat. Agent chats hold the same graph as Cursor Agent's; older chats are read from their message bubbles. Subagent chats stay out.
+#[derive(Debug)]
 pub struct CursorIdeAdapter {
     user_data: PathBuf,
 }
 
 impl CursorIdeAdapter {
     /// An adapter for the editor's user data directory `user_data`.
-    pub fn new(user_data: PathBuf) -> CursorIdeAdapter {
-        CursorIdeAdapter { user_data }
+    #[must_use]
+    pub const fn new(user_data: PathBuf) -> Self {
+        Self { user_data }
     }
 
     /// The editor's user data directory, `Cursor` in the platform's application data or configuration directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the platform application data or configuration directory cannot be located.
     pub fn default_user_data() -> Result<PathBuf> {
         files::editor_data("Cursor")
     }
@@ -36,8 +42,15 @@ fn database(user_data: &Path) -> PathBuf {
         .join("state.vscdb")
 }
 
-// The folder of a workspace the editor opened, from `workspaceStorage/<id>/workspace.json` beside the global storage
+// The folder of a workspace the editor opened, from `workspaceStorage/<id>/workspace.json` beside the global storage.
 fn folder(db: &Path, workspace: &str) -> Option<String> {
+    let mut components = Path::new(workspace).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    ) {
+        return None;
+    }
     let user = db.parent()?.parent()?;
     let file = fs::read(
         user.join("workspaceStorage")
@@ -113,34 +126,31 @@ impl Source for CursorIdeAdapter {
             )
             .with_context(|| format!("loading Cursor composer {}", session.id))?;
         let composer: Value = serde_json::from_str(&composer)?;
-        let created = created.or(composer["createdAt"].as_i64());
-        // Agent chats carry their graph's root as `~` and base64
+        let created = created.or_else(|| composer["createdAt"].as_i64());
+        // Agent chats carry their graph's root as `~` and base64.
         let state = composer["conversationState"]
             .as_str()
             .and_then(|state| state.strip_prefix('~'));
-        let (drafts, logged, created) = match state {
-            Some(state) => {
-                let root = images::decode(state).context("reading Cursor's conversation state")?;
-                let load = |id: &str| -> Result<Vec<u8>> {
-                    transaction
-                        .prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1")?
-                        .query_row([format!("agentKv:blob:{id}")], |row| row.get(0))
-                        .with_context(|| format!("loading Cursor blob {id}"))
-                };
-                let graph = graph::read(&root, created, &load, blobs)?;
-                (graph.drafts, graph.cwd, graph.created)
-            }
-            None => {
-                let created = created.and_then(time::from_unix_millis);
-                let start = created.clone().unwrap_or_else(time::now);
-                (
-                    bubble::read(&transaction, &session.id, &composer, &start)?,
-                    None,
-                    created,
-                )
-            }
+        let (drafts, logged, created) = if let Some(state) = state {
+            let root = images::decode(state).context("reading Cursor's conversation state")?;
+            let load = |id: &str| -> Result<Vec<u8>> {
+                transaction
+                    .prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1")?
+                    .query_row([format!("agentKv:blob:{id}")], |row| row.get(0))
+                    .with_context(|| format!("loading Cursor blob {id}"))
+            };
+            let graph = graph::read(&root, created, &load, blobs)?;
+            (graph.drafts, graph.cwd, graph.created)
+        } else {
+            let created = created.and_then(time::from_unix_millis);
+            let start = created.clone().unwrap_or_else(time::now);
+            (
+                bubble::read(&transaction, &session.id, &composer, &start)?,
+                None,
+                created,
+            )
         };
-        // The workspace storage maps the composer's workspace to its folder, which wins over what the header claims
+        // The workspace storage maps the composer's workspace to its folder, which wins over what the header claims.
         let cwd = workspace
             .and_then(|workspace| folder(&session.path, &workspace))
             .or_else(|| json::string(&header["workspaceIdentifier"]["uri"]["fsPath"]))

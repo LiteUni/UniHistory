@@ -1,34 +1,32 @@
 use std::env;
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use baton_core::{NativeSession, Stamp, journal};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-// The home directory as Node reports it to the agents, which on Windows prefers `USERPROFILE` to the profile folder
+// The home directory as Node reports it to the agents, which on Windows prefers `USERPROFILE` to the profile folder.
 pub(crate) fn home() -> Result<PathBuf> {
     env::home_dir().context("cannot locate the home directory")
 }
 
-// Agents ignore an empty override, and so does baton
+// Agents ignore an empty override, and so does baton.
 pub(crate) fn env_dir(name: &str) -> Option<PathBuf> {
     env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-// Agents following the XDG layout use it on every platform, Windows and macOS included
+// Agents following the XDG layout use it on every platform, Windows and macOS included.
 pub(crate) fn xdg_data_home() -> Result<PathBuf> {
-    match env_dir("XDG_DATA_HOME") {
-        Some(dir) => Ok(dir),
-        None => Ok(home()?.join(".local").join("share")),
-    }
+    env_dir("XDG_DATA_HOME").map_or_else(|| Ok(home()?.join(".local").join("share")), Ok)
 }
 
-// Where VS Code based editors keep their user data
+// Where VS Code based editors keep their user data.
 pub(crate) fn editor_data(name: &str) -> Result<PathBuf> {
     let base = if cfg!(target_os = "macos") {
         home()?.join("Library").join("Application Support")
@@ -51,15 +49,12 @@ pub(crate) fn local_app_data() -> Result<PathBuf> {
     windows_dir("LOCALAPPDATA", "Local")
 }
 
-// Node and Python agents read the environment before falling back to the folder in the profile
+// Node and Python agents read the environment before falling back to the folder in the profile.
 fn windows_dir(variable: &str, folder: &str) -> Result<PathBuf> {
-    match env_dir(variable) {
-        Some(dir) => Ok(dir),
-        None => Ok(home()?.join("AppData").join(folder)),
-    }
+    env_dir(variable).map_or_else(|| Ok(home()?.join("AppData").join(folder)), Ok)
 }
 
-// Sorted entries, or none when the directory does not exist yet
+// Sorted entries, or none when the directory does not exist yet.
 pub(crate) fn read_dir(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -74,7 +69,7 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-// Sessions are named after their UUID, excluding other transcripts such as Claude's subagent agent-<id>.jsonl
+// Sessions are named after their UUID, excluding other transcripts such as Claude's subagent `agent-<id>.jsonl`.
 pub(crate) fn uuid_jsonl_session(file: &Path) -> Result<Option<NativeSession>> {
     let Some(id) = file
         .file_name()
@@ -93,7 +88,7 @@ pub(crate) fn uuid_jsonl_session(file: &Path) -> Result<Option<NativeSession>> {
     }))
 }
 
-// A path with every character other than an ASCII letter or digit turned into a dash, per UTF-16 unit as JavaScript agents count them
+// A path with every character other than an ASCII letter or digit turned into a dash, per UTF-16 unit as JavaScript agents count them.
 pub(crate) fn dashed(path: &str) -> String {
     let mut dashed = String::with_capacity(path.len());
     for unit in path.encode_utf16() {
@@ -106,13 +101,11 @@ pub(crate) fn dashed(path: &str) -> String {
 }
 
 pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-
     let dir = path
         .parent()
         .expect("native session paths have a directory");
     fs::create_dir_all(dir)?;
-    let mut scratch = tempfile::NamedTempFile::new_in(dir)?;
+    let mut scratch = NamedTempFile::new_in(dir)?;
     scratch.write_all(bytes)?;
     fs::hard_link(scratch.path(), path).with_context(|| format!("creating {}", path.display()))?;
     Ok(())
@@ -130,13 +123,11 @@ pub(crate) fn create_dir_with<T>(dir: &Path, write: impl FnOnce() -> Result<T>) 
     }
 }
 
-// For files whose names determine their content
+// For files whose names determine their content.
 pub(crate) fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-
     let dir = path.parent().expect("published paths have a directory");
     fs::create_dir_all(dir)?;
-    let mut scratch = tempfile::NamedTempFile::new_in(dir)?;
+    let mut scratch = NamedTempFile::new_in(dir)?;
     scratch.write_all(bytes)?;
 
     match fs::hard_link(scratch.path(), path) {
@@ -169,10 +160,8 @@ pub(crate) fn remove_empty_dir(path: &Path) -> Result<()> {
     }
 }
 
-// The first JSON lines of a session, decompressing on the fly and without reading the rest of the file
+// The first JSON lines of a session, decompressing on the fly and without reading the rest of the file.
 pub(crate) fn head(path: &Path, count: usize) -> Result<Vec<Value>> {
-    use std::io::{BufRead, BufReader, Read};
-
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let reader: Box<dyn Read> = if journal::is_compressed(path) {
         Box::new(zstd::Decoder::new(file)?)

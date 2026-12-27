@@ -1,5 +1,6 @@
-// The desktop app and the IDE keep their titles in protobuf caches, which these tests build with the crate's own encoder
+// The desktop app and the IDE keep their titles in protobuf caches, which these tests build with the crate's own encoder.
 
+use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
@@ -14,7 +15,7 @@ use crate::support::protobuf::{Encoder, Message};
 use crate::support::{images, uri};
 
 fn export_one(root: &Path, blobs: &Blobs, text: &str) -> String {
-    let draft = baton_core::Draft {
+    let draft = Draft {
         timestamp: "2026-01-01T00:00:00.000Z".into(),
         native_entry_id: None,
         body: Body::User(User {
@@ -65,7 +66,7 @@ fn writes_native_images_and_reads_them_back_in_order() {
         Body::ToolResult(ToolResult {
             call_id: "call_1".into(),
             text: "shown".into(),
-            images: vec![second.clone(), first.clone()],
+            images: vec![second, first],
             is_error: false,
         }),
     ];
@@ -141,22 +142,20 @@ fn writes_native_images_and_reads_them_back_in_order() {
 
 #[test]
 fn reads_native_image_fixture_and_legacy_attachments() {
-    let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::new(dir.path().join("blobs"));
-    let root = dir.path().join("antigravity");
-    let id = export_one(&root, &blobs, "placeholder");
-    let adapter = AntigravityAdapter::new(root);
-    let session = adapter
-        .discover(None)
-        .unwrap()
-        .into_iter()
-        .find(|session| session.id == id)
-        .unwrap();
-    let connection = Connection::open(&session.path).unwrap();
+    let (dir, blobs, adapter, session, connection) = image_fixture_session();
     let file = dir.path().join("image file.png");
     fs::write(&file, [7, 8]).unwrap();
+    let file_uri = uri::from_path(file.to_str().unwrap());
     let image_data = b"\x0a\x04AQID\x12\x09image/png";
     let media = b"\x0a\x09image/png\x12\x03\x01\x02\x03";
+    let legacy = || {
+        Encoder::default().message(
+            1,
+            Encoder::default()
+                .string(1, "image/png")
+                .bytes(2, &[1, 2, 3]),
+        )
+    };
     let input = Encoder::default()
         .string(2, "look")
         .bytes(5, image_data)
@@ -164,22 +163,13 @@ fn reads_native_image_fixture_and_legacy_attachments() {
             5,
             Encoder::default()
                 .string(2, "image/png")
-                .string(4, &uri::from_path(file.to_str().unwrap())),
+                .string(4, &file_uri),
         );
-    let legacy = Encoder::default().message(
-        1,
-        Encoder::default()
-            .string(1, "image/png")
-            .bytes(2, &[1, 2, 3]),
-    );
     let user = Encoder::default()
         .varint(1, 14)
         .message(19, input)
-        .message(47728, legacy)
+        .message(47728, legacy())
         .finish();
-    connection
-        .execute("UPDATE steps SET step_payload = ?1 WHERE idx = 0", [&user])
-        .unwrap();
     let call = Encoder::default()
         .string(1, "call_1")
         .string(2, "view")
@@ -195,14 +185,8 @@ fn reads_native_image_fixture_and_legacy_attachments() {
             4,
             Encoder::default()
                 .string(1, "image/png")
-                .string(5, &uri::from_path(file.to_str().unwrap())),
+                .string(5, &file_uri),
         );
-    let legacy = Encoder::default().message(
-        1,
-        Encoder::default()
-            .string(1, "image/png")
-            .bytes(2, &[1, 2, 3]),
-    );
     let step = Encoder::default()
         .varint(1, 132)
         .message(
@@ -210,37 +194,13 @@ fn reads_native_image_fixture_and_legacy_attachments() {
             Encoder::default().message(4, Encoder::default().string(1, "call_1")),
         )
         .message(140, Encoder::default().message(2, result))
-        .message(47728, legacy)
+        .message(47728, legacy())
         .finish();
-    connection
-        .execute(
-            "INSERT INTO steps (idx, status, step_payload) VALUES (1, 3, ?1)",
-            [&planner],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO steps (idx, status, step_payload) VALUES (2, 3, ?1)",
-            [&step],
-        )
-        .unwrap();
-    let legacy = Encoder::default().message(
-        1,
-        Encoder::default()
-            .string(1, "image/png")
-            .bytes(2, &[1, 2, 3]),
-    );
     let legacy_user = Encoder::default()
         .varint(1, 14)
         .message(19, Encoder::default().string(2, "legacy"))
-        .message(47728, legacy)
+        .message(47728, legacy())
         .finish();
-    connection
-        .execute(
-            "INSERT INTO steps (idx, status, step_payload) VALUES (3, 3, ?1)",
-            [&legacy_user],
-        )
-        .unwrap();
     let mcp_call = Encoder::default()
         .string(1, "call_2")
         .string(2, "mcp")
@@ -252,11 +212,16 @@ fn reads_native_image_fixture_and_legacy_attachments() {
         .bytes(6, media);
     let mcp_step = Encoder::default().varint(1, 38).message(47, mcp).finish();
     connection
-        .execute(
-            "INSERT INTO steps (idx, status, step_payload) VALUES (4, 3, ?1)",
-            [&mcp_step],
-        )
+        .execute("UPDATE steps SET step_payload = ?1 WHERE idx = 0", [&user])
         .unwrap();
+    for (idx, payload) in [(1, &planner), (2, &step), (3, &legacy_user), (4, &mcp_step)] {
+        connection
+            .execute(
+                "INSERT INTO steps (idx, status, step_payload) VALUES (?1, 3, ?2)",
+                rusqlite::params![idx, payload],
+            )
+            .unwrap();
+    }
     let read = adapter.read(&session, None, &blobs).unwrap();
     let first = images::store(&blobs, "image/png", &[1, 2, 3]).unwrap();
     let second = images::store(&blobs, "image/png", &[7, 8]).unwrap();
@@ -276,6 +241,33 @@ fn reads_native_image_fixture_and_legacy_attachments() {
         panic!("expected MCP result")
     };
     assert_eq!(result.images, [first.clone(), first]);
+}
+
+fn image_fixture_session() -> (
+    tempfile::TempDir,
+    Blobs,
+    AntigravityAdapter,
+    baton_core::NativeSession,
+    Connection,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::new(dir.path().join("blobs"));
+    let root = dir.path().join("antigravity");
+    let id = export_one(&root, &blobs, "placeholder");
+    let adapter = AntigravityAdapter::new(root);
+    let session = adapter
+        .discover(None)
+        .unwrap()
+        .into_iter()
+        .find(|session| session.id == id)
+        .unwrap();
+    let connection = Connection::open(&session.path).unwrap();
+    (dir, blobs, adapter, session, connection)
+}
+
+#[test]
+fn handles_missing_and_invalid_image_attachments() {
+    let (dir, blobs, adapter, session, connection) = image_fixture_session();
 
     let missing = dir.path().join("missing.png");
     let input = Encoder::default().string(2, "missing").message(
@@ -292,7 +284,7 @@ fn reads_native_image_fixture_and_legacy_attachments() {
     let Body::User(user) = &read.drafts[0].body else {
         panic!("expected user")
     };
-    assert!(user.images.is_empty());
+    assert_eq!(user.images, []);
 
     let input = Encoder::default().string(2, "bad file").message(
         5,
@@ -304,7 +296,7 @@ fn reads_native_image_fixture_and_legacy_attachments() {
     connection
         .execute("UPDATE steps SET step_payload = ?1 WHERE idx = 0", [&step])
         .unwrap();
-    assert!(adapter.read(&session, None, &blobs).is_err());
+    adapter.read(&session, None, &blobs).unwrap_err();
 
     let input = Encoder::default()
         .string(2, "bad encoding")
@@ -313,7 +305,7 @@ fn reads_native_image_fixture_and_legacy_attachments() {
     connection
         .execute("UPDATE steps SET step_payload = ?1 WHERE idx = 0", [&step])
         .unwrap();
-    assert!(adapter.read(&session, None, &blobs).is_err());
+    adapter.read(&session, None, &blobs).unwrap_err();
 }
 
 #[test]
@@ -378,7 +370,10 @@ fn ide_pairs_results_with_calls_in_order_and_titles_from_the_editor_state() {
         json!({"step_index": 3, "type": "VIEW_FILE", "content": "b body", "created_at": "2026-01-01T09:00:03Z"}),
         json!({"step_index": 4, "type": "CHECKPOINT", "content": "saved", "created_at": "2026-01-01T09:00:04Z"}),
     ];
-    let log: String = records.iter().map(|record| format!("{record}\n")).collect();
+    let mut log = String::new();
+    for record in &records {
+        writeln!(log, "{record}").unwrap();
+    }
     let logs = root.join("brain").join(id).join(".system_generated/logs");
     fs::create_dir_all(&logs).unwrap();
     fs::write(logs.join("transcript.jsonl"), log).unwrap();

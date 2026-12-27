@@ -36,23 +36,23 @@ pub(super) struct Part {
     pub(super) data: Value,
 }
 
-pub(super) fn session(export: &Export, blobs: &Blobs) -> Result<Session> {
+pub(super) fn session(export: &Export<'_>, blobs: &Blobs) -> Result<Session> {
     let id = format!("sess_{}", identifiers::session_v4(export.seed));
     let directory = export.cwd.to_string_lossy().into_owned();
     let project = slugify(&directory);
-    let (title, title_source) = match export.title {
-        Some(title) => (title.to_owned(), "custom"),
-        None => {
+    let (title, title_source) = export.title.map_or_else(
+        || {
             let first = export.events.iter().find_map(|event| match &event.body {
                 Body::User(user) => Some(user.text.as_str()),
                 _ => None,
             });
             (title_from_input(first.unwrap_or_default()), "first_input")
-        }
-    };
+        },
+        |title| (title.to_owned(), "custom"),
+    );
     let model_selection = export.models.last().and_then(|model| {
         let (provider, id) = model.split();
-        // ZCode resumes on this selection rather than the models of the messages
+        // ZCode resumes on this selection rather than the models of the messages.
         provider.map(|provider| json!({"modelSelection": {"providerId": provider, "modelId": id}}))
     });
     let mut writer = Writer {
@@ -65,7 +65,7 @@ pub(super) fn session(export: &Export, blobs: &Blobs) -> Result<Session> {
         last_user: None,
     };
     writer.push_events(export.events)?;
-    // The newest session is the one zcode --continue picks
+    // The newest session is the one zcode --continue picks.
     let updated = time::unix_millis(&time::now())
         .max(writer.messages.last().map_or(0, |message| message.created));
     let messages = writer.messages;
@@ -130,7 +130,7 @@ impl<'a> Writer<'a> {
                     let id = sortable_id("msg", millis);
                     let mut parts = Vec::new();
                     for &event in &events {
-                        // ZCode orders assistant blocks by this index when every block has one
+                        // ZCode orders assistant blocks by this index when every block has one.
                         let index = parts.len();
                         let data = match &event.body {
                             Body::Assistant(assistant) => {
@@ -263,7 +263,7 @@ impl<'a> Writer<'a> {
                     layout.push(json!({"type": "attachment", "attachmentIndex": index}));
                 }
                 state["attachments"] = json!(attachments);
-                // ZCode only replays attachment media listed in this layout
+                // ZCode only replays attachment media listed in this layout.
                 state["metadata"]["modelContentLayout"] = json!(layout);
             }
             state
@@ -292,7 +292,7 @@ fn part(millis: i64, data: Value) -> Part {
 }
 
 fn sortable_id(prefix: &str, millis: i64) -> String {
-    let mut value = millis.max(0) as u64;
+    let mut value = millis.max(0).cast_unsigned();
     let mut digits = Vec::new();
     loop {
         digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(value % 36) as usize] as char);

@@ -1,4 +1,4 @@
-// Editor chats from before the agent graph keep each message as a JSON bubble, in the order their composer lists them
+//! Editor chats from before the agent graph keep each message as a JSON bubble, in the order their composer lists them.
 
 use anyhow::Result;
 use baton_core::{Body, Draft, Thinking, ToolCall, ToolResult, portable_call_id};
@@ -11,7 +11,7 @@ use crate::support::normalize::{self, Content};
 const HUMAN: i64 = 1;
 const AI: i64 = 2;
 
-// The bubbles of the composer `composer`, whose JSON is `data`; a bubble without a time takes the one before it, or `created`
+// The bubbles of the composer `composer`, whose JSON is `data`; a bubble without a time takes the one before it, or `created`.
 pub(in crate::cursor) fn read(
     connection: &Connection,
     composer: &str,
@@ -23,8 +23,7 @@ pub(in crate::cursor) fn read(
     let mut model = None;
     let headers = data["fullConversationHeadersOnly"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
     for header in headers {
         let Some(id) = header["bubbleId"].as_str() else {
             continue;
@@ -49,7 +48,7 @@ pub(in crate::cursor) fn read(
         let kind = kind.as_i64();
         let bodies = bodies(kind, &bubble, id);
         if kind == Some(AI) && !bodies.is_empty()
-            // `default` is the model picker's choice, not a model
+            // `default` is the model picker's choice, not a model.
             && let Some(next) = bubble["modelInfo"]["modelName"]
                 .as_str()
                 .filter(|name| !name.is_empty() && *name != "default")
@@ -102,9 +101,9 @@ fn bodies(kind: Option<i64>, bubble: &Value, bubble_id: &str) -> Vec<Body> {
     }
 }
 
-// A tool the assistant used, with its result once there is one; arguments and results are often JSON in strings
+// A tool the assistant used, with its result once there is one; arguments and results are often JSON in strings.
 fn tool_use(tool: &Value, bubble_id: &str) -> Vec<Body> {
-    // A bubble holds both sides of an id-less tool invocation
+    // A bubble holds both sides of an id-less tool invocation.
     let id = tool["toolCallId"]
         .as_str()
         .filter(|id| !id.is_empty())

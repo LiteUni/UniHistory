@@ -2,11 +2,11 @@ use anyhow::Result;
 use baton_core::{Blobs, Event, Image, time};
 use serde_json::{Value, json};
 
-use crate::hermes::parser::{LEGACY_SUMMARY, STRUCTURED};
+use crate::hermes::parser::{self, LEGACY_SUMMARY, STRUCTURED};
 use crate::support::images;
 use crate::support::unit::{self, Unit};
 
-// A `messages` row as baton inserts it
+// A `messages` row as baton inserts it.
 pub(super) struct Row {
     pub(super) role: &'static str,
     pub(super) content: String,
@@ -18,20 +18,20 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn new(role: &'static str, content: String, event: &Event) -> Row {
-        Row {
+    fn new(role: &'static str, content: String, event: &Event) -> Self {
+        Self {
             role,
             content,
             tool_call_id: None,
             tool_calls: Vec::new(),
             tool_name: None,
-            timestamp: time::unix_millis(&event.timestamp) as f64 / 1000.0,
+            timestamp: parser::millis_to_seconds(time::unix_millis(&event.timestamp)),
             summary: false,
         }
     }
 }
 
-// Hermes merges consecutive assistant rows itself before sending them, so splitting a turn into replies only keeps the stored order exact
+// Hermes merges consecutive assistant rows itself before sending them, so splitting a turn into replies only keeps the stored order exact.
 pub(super) fn rows(events: &[&Event], blobs: &Blobs) -> Result<Vec<Row>> {
     let calls = unit::calls_by_id(events);
     let mut rows = Vec::new();

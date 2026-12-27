@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use baton_core::{
     Adapter, Agent, Blobs, Cursor, Export, Info, NativeRead, NativeSession, Progress, Source, time,
 };
+use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -14,29 +15,35 @@ use crate::cursor::parser::graph;
 use crate::cursor::writer;
 use crate::support::{files, identifiers, json, program, sqlite};
 
-// The tables of a store, as Cursor Agent creates them
+// The tables of a store, as Cursor Agent creates them.
 const SCHEMA: &str = "
 PRAGMA user_version = 1;
 CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ";
-// The name Cursor gives a chat until it finds a title
+// The name Cursor gives a chat until it finds a title.
 const UNTITLED: &str = "New Agent";
 
 /// Chats of [Cursor Agent](https://cursor.com/cli): `chats/<bucket>/<uuid>/store.db` under `~/.cursor`, a SQLite store of blobs holding protobuf state and the model's history as JSON messages.
 ///
 /// The format is not published; the adapter follows the stores Cursor Agent 2026.09 writes. A written chat seeds the model's history, which keeps Cursor from adding its own system prompt and rules to that chat. Subagent chats stay out.
+#[derive(Debug)]
 pub struct CursorAdapter {
     root: PathBuf,
 }
 
 impl CursorAdapter {
     /// An adapter for the Cursor configuration directory `root`.
-    pub fn new(root: PathBuf) -> CursorAdapter {
-        CursorAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The configuration directory: `CURSOR_CONFIG_DIR`, or else `cursor` under `XDG_CONFIG_HOME`, or else `~/.cursor`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if neither `CURSOR_CONFIG_DIR` nor `XDG_CONFIG_HOME` is set and the home directory cannot be located.
     pub fn default_root() -> Result<PathBuf> {
         if let Some(dir) = files::env_dir("CURSOR_CONFIG_DIR") {
             return Ok(dir);
@@ -48,14 +55,12 @@ impl CursorAdapter {
     }
 }
 
-// Cursor files a chat under the MD5 of the directory it was started in
+// Cursor files a chat under the MD5 of the directory it was started in.
 fn bucket(cwd: &str) -> String {
-    use md5::Digest;
-
-    base16ct::lower::encode_string(&md5::Md5::digest(cwd.as_bytes()))
+    base16ct::lower::encode_string(&Md5::digest(cwd.as_bytes()))
 }
 
-// Every `chats/<bucket>/<session>/store.db` under the configuration directory
+// Every `chats/<bucket>/<session>/store.db` under the configuration directory.
 fn stores(root: &Path) -> Result<Vec<PathBuf>> {
     let mut stores = Vec::new();
     for bucket in files::read_dir(&root.join("chats"))? {
@@ -72,7 +77,7 @@ fn stores(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(stores)
 }
 
-// The session row of a store, which Cursor keeps as hex encoded JSON
+// The session row of a store, which Cursor keeps as hex encoded JSON.
 fn meta(connection: &Connection) -> Result<Option<Value>> {
     let hex: Option<String> = connection
         .query_row("SELECT value FROM meta WHERE key = '0'", [], |row| {
@@ -86,7 +91,7 @@ fn meta(connection: &Connection) -> Result<Option<Value>> {
     Ok(Some(serde_json::from_slice(&json)?))
 }
 
-// `meta.json`, the listing Cursor keeps next to a store and rebuilds from it when missing
+// `meta.json`, the listing Cursor keeps next to a store and rebuilds from it when missing.
 fn sidecar(store: &Path) -> Value {
     fs::read(store.with_file_name("meta.json"))
         .ok()
@@ -125,7 +130,7 @@ impl Source for CursorAdapter {
                 continue;
             };
             let sidecar = sidecar(&store);
-            // A subagent's chat reaches its parent as a tool result, and a chat without a root has no messages yet
+            // A subagent's chat reaches its parent as a tool result, and a chat without a root has no messages yet.
             let subagent = meta["subagentInfo"].is_object() || sidecar["isSubagent"] == true;
             if subagent || json::string(&meta["latestRootBlobId"]).is_none() {
                 continue;
@@ -147,7 +152,7 @@ impl Source for CursorAdapter {
         blobs: &Blobs,
     ) -> Result<NativeRead> {
         let mut connection = sqlite::open_read_only(&session.path)?;
-        // Cursor writes blobs before the row that points at them, so one read transaction sees a whole chat
+        // Cursor writes blobs before the row that points at them, so one read transaction sees a whole chat.
         let transaction = connection.transaction()?;
         let meta = meta(&transaction)?.context("the Cursor store has no session row")?;
         let load = |id: &str| -> Result<Vec<u8>> {
@@ -173,12 +178,12 @@ impl Source for CursorAdapter {
 }
 
 impl Adapter for CursorAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = identifiers::session_v4(export.seed).to_string();
         let cwd = export.cwd.to_string_lossy();
         let created = time::unix_millis(export.created);
         let graph = writer::write(export.events, &cwd, created, blobs)?;
-        // Cursor sends the key along with the blobs it uploads; the blobs on disk stay plain
+        // Cursor sends the key along with the blobs it uploads; the blobs on disk stay plain.
         let key = format!(
             "{}{}",
             identifiers::short_hex(32),
@@ -245,7 +250,7 @@ impl Adapter for CursorAdapter {
         files::remove_empty_dir(dir)
     }
 
-    // Cursor Agent only looks among the chats of the directory it runs in
+    // Cursor Agent only looks among the chats of the directory it runs in.
     fn resume_command(&self, session: &NativeSession, cwd: &Path) -> Command {
         let mut command = program::command("cursor-agent");
         command

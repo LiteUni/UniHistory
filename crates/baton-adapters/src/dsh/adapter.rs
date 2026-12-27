@@ -7,24 +7,30 @@ use baton_core::{
 };
 
 use crate::dsh::parser::EventParser;
-use crate::dsh::project_key::project_key;
+use crate::dsh::project_key;
 use crate::dsh::writer::EventWriter;
 use crate::support::{files, identifiers, program};
 
 /// Sessions of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): `sessions/<project key>/<session id>/session.v4.jsonl.zstd` under its home directory.
 ///
 /// The append-only log is read as the visible conversation.
+#[derive(Debug)]
 pub struct DshAdapter {
     root: PathBuf,
 }
 
 impl DshAdapter {
     /// An adapter for the DeepSeek Harness home directory `root`.
-    pub fn new(root: PathBuf) -> DshAdapter {
-        DshAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The DeepSeek Harness home directory: `DSH_HOME`, or else `~/.dsh`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `DSH_HOME` is unset and the home directory cannot be located.
     pub fn default_home() -> Result<PathBuf> {
         match files::env_dir("DSH_HOME") {
             Some(root) => Ok(root),
@@ -99,11 +105,11 @@ impl Source for DshAdapter {
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
         if root.is_file() {
-            return Ok(DshAdapter::probe(root)?.into_iter().collect());
+            return Ok(Self::probe(root)?.into_iter().collect());
         }
         let mut sessions = Vec::new();
-        for file in DshAdapter::session_files(root)? {
-            if let Some(session) = DshAdapter::probe(&file)? {
+        for file in Self::session_files(root)? {
+            if let Some(session) = Self::probe(&file)? {
                 sessions.push(session);
             }
         }
@@ -138,11 +144,11 @@ impl Adapter for DshAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = format!("session-{}", identifiers::session_v4(export.seed));
         let cwd = export.cwd.to_string_lossy();
-        // dsh rejects a root containing sessions with the other encoding
-        let plain = DshAdapter::session_files(&self.root)?
+        // dsh rejects a root containing sessions with the other encoding.
+        let plain = Self::session_files(&self.root)?
             .iter()
             .any(|path| !journal::is_compressed(path));
         let filename = if plain {
@@ -153,7 +159,7 @@ impl Adapter for DshAdapter {
         let path = self
             .root
             .join("sessions")
-            .join(project_key(&cwd))
+            .join(project_key::encode(&cwd))
             .join(&id)
             .join(filename);
         let objects_dir = self.objects_dir();
@@ -200,7 +206,7 @@ impl Adapter for DshAdapter {
     }
 
     fn resume_command(&self, _session: &NativeSession, cwd: &Path) -> Command {
-        // dsh web lists sessions but has no option to open one by id
+        // dsh web lists sessions but has no option to open one by id.
         let mut command = program::command("dsh");
         command.arg("web").current_dir(cwd);
         command

@@ -2,30 +2,31 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use baton_core::{Blobs, Event, Image};
-use chrono::{NaiveDateTime, TimeDelta};
+use jiff::SignedDuration;
+use jiff::civil::DateTime;
 use serde_json::{Value, json};
 
 use crate::support::unit::{self, Segment, Unit};
 use crate::support::{identifiers, images, local_time};
 
-// OpenHands rebuilds the model's system message from the first event, so it is what the resumed model reads instead of OpenHands' own prompt
+// OpenHands rebuilds the model's system message from the first event, so it is what the resumed model reads instead of OpenHands' own prompt.
 const SYSTEM_PROMPT: &str = "This conversation was imported from another coding agent. Its earlier tool calls are history and were not run here.";
 
-// Builds the event documents of an OpenHands conversation; events reject unknown fields, so everything maps onto native ones
+// Builds the event documents of an OpenHands conversation; events reject unknown fields, so everything maps onto native ones.
 pub(super) struct EventWriter<'a> {
     blobs: &'a Blobs,
     events: Vec<Value>,
-    clock: Option<NaiveDateTime>,
-    // The exact time of each event, which the native timestamps cannot hold
+    clock: Option<DateTime>,
+    // The exact time of each event, which the native timestamps cannot hold.
     times: BTreeMap<String, String>,
-    // Every event after the system prompt, which a summary makes the model forget
+    // Every event after the system prompt, which a summary makes the model forget.
     forgotten: Vec<String>,
     actions: HashMap<&'a str, (String, &'a str)>,
 }
 
 impl<'a> EventWriter<'a> {
-    pub(super) fn new(blobs: &'a Blobs) -> EventWriter<'a> {
-        EventWriter {
+    pub(super) fn new(blobs: &'a Blobs) -> Self {
+        Self {
             blobs,
             events: Vec::new(),
             clock: None,
@@ -36,7 +37,7 @@ impl<'a> EventWriter<'a> {
     }
 
     pub(super) fn push_events(&mut self, created: &str, events: &[&'a Event]) -> Result<()> {
-        // OpenHands refuses a conversation whose first messages come without a system prompt
+        // OpenHands refuses a conversation whose first messages come without a system prompt.
         let prompt = json!({"system_prompt": {"type": "text", "text": SYSTEM_PROMPT}, "tools": []});
         self.push(created, "SystemPromptEvent", "agent", prompt)?;
         for unit in unit::units(events) {
@@ -53,7 +54,7 @@ impl<'a> EventWriter<'a> {
                     }
                 }
                 Unit::ToolResult(event, result) => {
-                    // A result whose call was not written refers to no action, which keeps it from the model
+                    // A result whose call was not written refers to no action, which keeps it from the model.
                     let (action, name) = self
                         .actions
                         .get(result.call_id.as_str())
@@ -70,7 +71,7 @@ impl<'a> EventWriter<'a> {
                     )?;
                 }
                 Unit::Compaction(event, summary) => {
-                    // The summary goes right after the system prompt, in place of every event before it
+                    // The summary goes right after the system prompt, in place of every event before it.
                     let condensation = json!({"forgotten_event_ids": self.forgotten, "summary": summary, "summary_offset": 1,
                                               "llm_response_id": identifiers::uuid_v4()});
                     let id = self.push(
@@ -90,7 +91,7 @@ impl<'a> EventWriter<'a> {
         (self.events, self.times)
     }
 
-    // Calls of one segment share the response they came in, and only the first carries the text before them
+    // Calls of one segment share the response they came in, and only the first carries the text before them.
     fn push_segment(&mut self, segment: Segment<'a>) -> Result<()> {
         if segment.calls.is_empty() {
             let content: Vec<Value> = segment
@@ -109,7 +110,7 @@ impl<'a> EventWriter<'a> {
             .map(|text| json!({"type": "text", "text": text}))
             .collect();
         for call in segment.calls {
-            // A pending action would run on resume, so the action itself stays out
+            // A pending action would run on resume, so the action itself stays out.
             let action = json!({
                 "thought": thought, "tool_name": call.name, "tool_call_id": call.call_id, "llm_response_id": response,
                 "tool_call": {"id": call.call_id, "name": call.name, "arguments": call.input.to_string(), "origin": "completion"},
@@ -148,7 +149,7 @@ impl<'a> EventWriter<'a> {
         Ok(id)
     }
 
-    // Timestamps are naive local times that never repeat, which the conversation list sorts by
+    // Timestamps are naive local times that never repeat, which the conversation list sorts by.
     fn push(
         &mut self,
         timestamp: &str,
@@ -158,14 +159,14 @@ impl<'a> EventWriter<'a> {
     ) -> Result<String> {
         let local = local_time::naive(timestamp)?;
         let stamp = match self.clock {
-            Some(last) if local <= last => last + TimeDelta::microseconds(1),
+            Some(last) if local <= last => last + SignedDuration::from_micros(1),
             _ => local,
         };
         self.clock = Some(stamp);
         let id = identifiers::uuid_v4();
         self.times.insert(id.clone(), timestamp.to_owned());
         fields["id"] = json!(id);
-        fields["timestamp"] = json!(stamp.format("%Y-%m-%dT%H:%M:%S%.6f").to_string());
+        fields["timestamp"] = json!(stamp.strftime("%Y-%m-%dT%H:%M:%S%.6f").to_string());
         fields["source"] = json!(source);
         fields["kind"] = json!(kind);
         self.events.push(fields);

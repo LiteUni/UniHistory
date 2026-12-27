@@ -1,3 +1,3 @@
 mod registry;
 
-pub use registry::{Paseo, PaseoAgent, PaseoAgents};
+pub use self::registry::{Paseo, PaseoAgent, PaseoAgents};

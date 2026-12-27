@@ -9,7 +9,7 @@ use baton_core::{Agent, Baton};
 use super::export;
 use crate::resolve;
 
-// Takes the store by value so its lock is released before the agent starts
+// Takes the store by value so its lock is released before the agent starts.
 pub(crate) fn run(
     baton: Baton,
     query: &str,
@@ -23,7 +23,7 @@ pub(crate) fn run(
         );
     }
     let (provider, adapter) = export::destination(agent, provider, None)?;
-    // Only a running daemon opens the agent, so without one nothing is exported
+    // Only a running daemon opens the agent, so without one nothing is exported.
     let paseo = match provider {
         Some(provider) => {
             let paseo = Paseo::open(Paseo::default_home()?)?;
@@ -64,7 +64,7 @@ fn hand_over(mut command: Command) -> io::Error {
     command.exec()
 }
 
-// Windows cannot replace a process, so baton waits for the agent and leaves Ctrl+C to it
+// Windows cannot replace a process, so baton waits for the agent and leaves Ctrl+C to it.
 #[cfg(windows)]
 fn hand_over(mut command: Command) -> io::Error {
     use std::process;
@@ -75,8 +75,14 @@ fn hand_over(mut command: Command) -> io::Error {
         1
     }
 
-    // SAFETY: the handler is a plain function, valid for as long as the process runs
-    unsafe { SetConsoleCtrlHandler(Some(ignore), 1) };
+    // SAFETY: the handler is a plain function, valid for as long as the process runs.
+    #[expect(
+        unsafe_code,
+        reason = "Windows cannot exec in place, so baton registers a Win32 console handler while waiting for the child agent"
+    )]
+    unsafe {
+        SetConsoleCtrlHandler(Some(ignore), 1)
+    };
     match command.status() {
         Ok(status) => process::exit(status.code().unwrap_or(1)),
         Err(error) => error,

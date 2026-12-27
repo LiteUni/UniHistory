@@ -1,19 +1,17 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use baton_core::{Blobs, Image};
 
 pub(crate) fn decode(data: &str) -> Option<Vec<u8>> {
-    use base64::Engine;
-
     STANDARD.decode(data.trim()).ok()
 }
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
-    use base64::Engine;
-
     STANDARD.encode(bytes)
 }
 
@@ -24,7 +22,7 @@ pub(crate) fn store(blobs: &Blobs, mime: &str, bytes: &[u8]) -> Result<Image> {
     })
 }
 
-// Only base64 data URLs carry the image itself; remote URLs are left out
+// Only base64 data URLs carry the image itself; remote URLs are left out.
 pub(crate) fn from_data_url(blobs: &Blobs, url: &str) -> Result<Option<Image>> {
     let Some((mime, data)) = url
         .strip_prefix("data:")
@@ -32,13 +30,10 @@ pub(crate) fn from_data_url(blobs: &Blobs, url: &str) -> Result<Option<Image>> {
     else {
         return Ok(None);
     };
-    match decode(data) {
-        Some(bytes) => store(blobs, mime, &bytes).map(Some),
-        None => Ok(None),
-    }
+    decode(data).map_or(Ok(None), |bytes| store(blobs, mime, &bytes).map(Some))
 }
 
-// The media type of an image file, by its extension
+// The media type of an image file, by its extension.
 pub(crate) fn mime(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?;
     [
@@ -63,14 +58,14 @@ pub(crate) fn mime(path: &Path) -> Option<&'static str> {
     .find_map(|(suffix, mime)| extension.eq_ignore_ascii_case(suffix).then_some(*mime))
 }
 
-// A local file an agent attached by path, skipped once it no longer exists
+// A local file an agent attached by path, skipped once it no longer exists.
 pub(crate) fn from_file(blobs: &Blobs, path: &Path) -> Result<Option<Image>> {
     let Some(mime) = mime(path) else {
         return Ok(None);
     };
     match fs::read(path) {
         Ok(bytes) => store(blobs, mime, &bytes).map(Some),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("reading image file {}", path.display())),
     }
 }
@@ -109,7 +104,11 @@ pub(crate) fn extension(mime: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::{fs, io};
+
+    use baton_core::Blobs;
+
+    use super::{extension, from_file};
 
     #[test]
     fn image_files_round_trip_with_supported_extensions() {
@@ -119,6 +118,7 @@ mod tests {
             ("source.PNG", "image/png", &b"png data"[..]),
             ("source.SvG", "image/svg+xml", &b"svg data"[..]),
             ("source.HEIC", "image/heic", &b"heic data"[..]),
+            ("source.HEIF", "image/heif", &b"heif data"[..]),
         ] {
             let path = dir.path().join(name);
             fs::write(&path, bytes).unwrap();
@@ -147,7 +147,7 @@ mod tests {
         fs::create_dir(&path).unwrap();
         let error = from_file(&blobs, &path).unwrap_err();
         assert!(error.to_string().contains(&path.display().to_string()));
-        assert!(error.downcast_ref::<std::io::Error>().is_some());
+        assert!(error.downcast_ref::<io::Error>().is_some());
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::zcode::writer;
 /// Sessions of [ZCode](https://github.com/zai-org/ZCode): rows of its CLI database `db.sqlite`, read and inserted directly.
 ///
 /// Rewinds select the active branch, and images live inline or in ZCode's artifact files.
+#[derive(Debug)]
 pub struct ZcodeAdapter {
     db: PathBuf,
     artifacts: PathBuf,
@@ -24,11 +25,16 @@ pub struct ZcodeAdapter {
 
 impl ZcodeAdapter {
     /// An adapter for the ZCode session database and attachment artifacts.
-    pub fn new(db: PathBuf, artifacts: PathBuf) -> ZcodeAdapter {
-        ZcodeAdapter { db, artifacts }
+    #[must_use]
+    pub const fn new(db: PathBuf, artifacts: PathBuf) -> Self {
+        Self { db, artifacts }
     }
 
     /// The session database: `ZCODE_SESSION_DB_PATH`, `ZCODE_SESSION_DB`, or `~/.zcode/cli/db/db.sqlite`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if neither environment variable is set and the home directory cannot be determined.
     pub fn default_db() -> Result<PathBuf> {
         if let Some(db) =
             files::env_dir("ZCODE_SESSION_DB_PATH").or_else(|| files::env_dir("ZCODE_SESSION_DB"))
@@ -43,6 +49,10 @@ impl ZcodeAdapter {
     }
 
     /// The directory where ZCode keeps attachment artifacts, under `ZCODE_STORAGE_DIR` or `~/.zcode`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `ZCODE_STORAGE_DIR` is unset and the home directory cannot be determined.
     pub fn default_artifacts() -> Result<PathBuf> {
         let root = match files::env_dir("ZCODE_STORAGE_DIR") {
             Some(root) => root,
@@ -63,7 +73,7 @@ impl Source for ZcodeAdapter {
             return Ok(Vec::new());
         }
         let connection = sqlite::open_read_only(&db)?;
-        // ZCode folds subagent and workflow child sessions into their parents in history
+        // ZCode folds subagent and workflow child sessions into their parents in history.
         let mut statement = connection.prepare(
             "SELECT id, title, time_updated FROM session
              WHERE time_deleted IS NULL
@@ -91,59 +101,63 @@ impl Source for ZcodeAdapter {
         _cursor: Option<&Cursor>,
         blobs: &Blobs,
     ) -> Result<NativeRead> {
-        let mut connection = sqlite::open_read_only(&session.path)?;
-        let snapshot = connection.transaction()?;
-        let (cwd, title, created, revert): (String, String, i64, Option<String>) = snapshot
-            .query_row(
-                "SELECT directory, title, time_created, revert FROM session WHERE id = ?1",
-                [&session.id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
-        let mut parts: HashMap<String, Vec<Value>> = HashMap::new();
-        {
-            let mut statement = snapshot.prepare(
-                "SELECT id, message_id, data FROM part WHERE session_id = ?1 ORDER BY message_id, sequence IS NULL, sequence, time_created, id",
-            )?;
-            let rows = statement.query_map([&session.id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            for row in rows {
-                let (id, message_id, data) = row?;
-                let mut value: Value = serde_json::from_str(&data)
-                    .with_context(|| format!("invalid JSON in ZCode part {id}"))?;
-                value
-                    .as_object_mut()
-                    .with_context(|| format!("ZCode part {id} is not an object"))?
-                    .insert("id".to_owned(), Value::String(id));
-                parts.entry(message_id).or_default().push(value);
+        // Close the read snapshot before reading artifacts or writing blobs.
+        let (cwd, title, created, revert, messages) = {
+            let mut connection = sqlite::open_read_only(&session.path)?;
+            let snapshot = connection.transaction()?;
+            let (cwd, title, created, revert): (String, String, i64, Option<String>) = snapshot
+                .query_row(
+                    "SELECT directory, title, time_created, revert FROM session WHERE id = ?1",
+                    [&session.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )?;
+            let mut parts: HashMap<String, Vec<Value>> = HashMap::new();
+            {
+                let mut statement = snapshot.prepare(
+                    "SELECT id, message_id, data FROM part WHERE session_id = ?1 ORDER BY message_id, sequence IS NULL, sequence, time_created, id",
+                )?;
+                let rows = statement.query_map([&session.id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (id, message_id, data) = row?;
+                    let mut value: Value = serde_json::from_str(&data)
+                        .with_context(|| format!("invalid JSON in ZCode part {id}"))?;
+                    value
+                        .as_object_mut()
+                        .with_context(|| format!("ZCode part {id} is not an object"))?
+                        .insert("id".to_owned(), Value::String(id));
+                    parts.entry(message_id).or_default().push(value);
+                }
             }
-        }
-        let mut messages = Vec::new();
-        {
-            let mut statement = snapshot.prepare(
-                "SELECT id, data FROM message WHERE session_id = ?1 ORDER BY sequence IS NULL, sequence, time_created, rowid",
-            )?;
-            let rows = statement.query_map([&session.id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            for row in rows {
-                let (id, data) = row?;
-                let data = serde_json::from_str(&data)
-                    .with_context(|| format!("invalid JSON in ZCode message {id}"))?;
-                messages.push(Message {
-                    parts: parts.remove(&id).unwrap_or_default(),
-                    id,
-                    data,
-                });
+            let mut messages = Vec::new();
+            {
+                let mut statement = snapshot.prepare(
+                    "SELECT id, data FROM message WHERE session_id = ?1 ORDER BY sequence IS NULL, sequence, time_created, rowid",
+                )?;
+                let rows = statement.query_map([&session.id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (id, data) = row?;
+                    let data = serde_json::from_str(&data)
+                        .with_context(|| format!("invalid JSON in ZCode message {id}"))?;
+                    messages.push(Message {
+                        parts: parts.remove(&id).unwrap_or_default(),
+                        id,
+                        data,
+                    });
+                }
             }
-        }
+            (cwd, title, created, revert, messages)
+        };
         let created = time::from_unix_millis(created);
         let fallback = created.clone().unwrap_or_else(time::now);
-        let drafts = parser::read(messages, revert, &fallback, blobs, &self.artifacts)?;
+        let drafts = parser::read(&messages, revert, &fallback, blobs, &self.artifacts)?;
         Ok(NativeRead {
             info: Info {
                 cwd: Some(cwd),
@@ -158,7 +172,7 @@ impl Source for ZcodeAdapter {
 }
 
 impl Adapter for ZcodeAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         if !self.db.is_file() {
             bail!(
                 "ZCode has not created {} yet, run `zcode` once first",
@@ -168,7 +182,7 @@ impl Adapter for ZcodeAdapter {
         let session = writer::session(export, blobs)?;
         let mut connection = sqlite::open_read_write(&self.db)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // ZCode uses 0.0.0 when its version is unavailable
+        // ZCode uses 0.0.0 when its version is unavailable.
         transaction.execute(
             "INSERT INTO session (id, project_id, slug, directory, path, title, title_source, version, permission, task_type, trace_id, time_created, time_updated, time_title_updated)
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, '0.0.0', '{\"mode\":\"build\"}', 'interactive', ?7, ?8, ?9, ?9)",
@@ -182,15 +196,19 @@ impl Adapter for ZcodeAdapter {
                 "INSERT INTO part (id, message_id, session_id, time_created, time_updated, data, sequence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             for (sequence, message) in session.messages.iter().enumerate() {
+                let message_sequence = i64::try_from(sequence)
+                    .context("message sequence exceeds SQLite integer range")?;
                 insert_message.execute(params![
                     message.id,
                     session.id,
                     message.created,
                     message.updated,
                     message.data.to_string(),
-                    sequence as i64
+                    message_sequence
                 ])?;
                 for (sequence, part) in message.parts.iter().enumerate() {
+                    let part_sequence = i64::try_from(sequence)
+                        .context("part sequence exceeds SQLite integer range")?;
                     insert_part.execute(params![
                         part.id,
                         message.id,
@@ -198,7 +216,7 @@ impl Adapter for ZcodeAdapter {
                         part.created,
                         part.created,
                         part.data.to_string(),
-                        sequence as i64
+                        part_sequence
                     ])?;
                 }
             }

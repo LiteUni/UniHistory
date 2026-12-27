@@ -2,4 +2,4 @@ mod adapter;
 mod parser;
 mod writer;
 
-pub use adapter::QwenAdapter;
+pub use self::adapter::QwenAdapter;

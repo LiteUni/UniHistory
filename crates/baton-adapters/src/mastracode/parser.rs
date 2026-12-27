@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// One `mastra_messages` row
+// One `mastra_messages` row.
 pub(super) struct Row {
     pub(super) id: String,
     pub(super) role: String,
@@ -17,7 +17,7 @@ pub(super) struct Row {
 }
 
 pub(super) fn drafts(row: &Row, blobs: &Blobs, model: &mut Option<String>) -> Result<Vec<Draft>> {
-    // Observational memory hints and reminders of pauses are injected context
+    // Observational memory hints and reminders of pauses are injected context.
     if row.id == "om-continuation" || row.id.starts_with("__temporal_") {
         return Ok(Vec::new());
     }
@@ -27,10 +27,7 @@ pub(super) fn drafts(row: &Row, blobs: &Blobs, model: &mut Option<String>) -> Re
     if content["format"] != 2 {
         return Ok(Vec::new());
     }
-    let parts = content["parts"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let parts = content["parts"].as_array().map_or(&[][..], Vec::as_slice);
     let metadata = &content["metadata"];
     let marker = &metadata["baton"];
     let user_signal = matches!(
@@ -72,7 +69,7 @@ pub(super) fn drafts(row: &Row, blobs: &Blobs, model: &mut Option<String>) -> Re
     Ok(drafts)
 }
 
-// Each step lists its text and calls, then the results MastraCode folded into the calls, which is how the model saw them
+// Each step lists its text and calls, then the results MastraCode folded into the calls, which is how the model saw them.
 fn assistant(
     parts: &[Value],
     result_order: &Value,
@@ -86,7 +83,7 @@ fn assistant(
         }
     }
     let mut bodies = Vec::new();
-    // The parts before the first step start have no step model
+    // The parts before the first step start have no step model.
     let step_models = iter::once(None).chain(
         parts
             .iter()
@@ -160,7 +157,7 @@ fn tool_result(invocation: &Value, content: Content, is_error: bool) -> Result<B
     }))
 }
 
-// Pending calls have no result yet; a completed one is replayed from the output the model saw when MastraCode kept it
+// Pending calls have no result yet; a completed one is replayed from the output the model saw when MastraCode kept it.
 fn invocation_result(part: &Value, invocation: &Value, blobs: &Blobs) -> Result<Option<Body>> {
     let (content, is_error) = match invocation["state"].as_str().unwrap_or_default() {
         "result" => {
@@ -189,7 +186,7 @@ fn model_output(output: &Value, blobs: &Blobs) -> Result<Content> {
     let content = match output["type"].as_str().unwrap_or_default() {
         "text" | "error-text" => text(value),
         "content" => {
-            let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
+            let items = value.as_array().map_or(&[][..], Vec::as_slice);
             let mut attached = Vec::new();
             for item in items {
                 if matches!(item["type"].as_str(), Some("media" | "image-data")) {
@@ -206,7 +203,7 @@ fn model_output(output: &Value, blobs: &Blobs) -> Result<Content> {
     Ok(content)
 }
 
-// A tool's own result: plain text, an MCP content list, or any other JSON
+// A tool's own result: plain text, an MCP content list, or any other JSON.
 fn result_content(result: &Value, blobs: &Blobs) -> Result<Content> {
     if let Some(blocks) = result["content"].as_array() {
         let mut attached = Vec::new();
@@ -233,7 +230,7 @@ fn text(value: &Value) -> Content {
     }
 }
 
-// The text and images of a user row, whose images MastraCode stores as file parts of raw base64 or data URLs
+// The text and images of a user row, whose images MastraCode stores as file parts of raw base64 or data URLs.
 fn content(parts: &[Value], blobs: &Blobs) -> Result<Content> {
     let mut attached = Vec::new();
     for part in parts {
@@ -265,16 +262,13 @@ fn image(data: &Value, mime: &Value, blobs: &Blobs) -> Result<Option<Image>> {
 }
 
 fn thinking(part: &Value) -> Option<Body> {
-    let text = match part["reasoning"].as_str() {
-        Some(text) => text.to_owned(),
-        None => {
-            let details = part["details"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+    let text = part["reasoning"].as_str().map_or_else(
+        || {
+            let details = part["details"].as_array().map_or(&[][..], Vec::as_slice);
             json::texts(details, &["text"])
-        }
-    };
+        },
+        str::to_owned,
+    );
     let metadata = &part["providerMetadata"];
     let signatures = [
         &metadata["anthropic"]["signature"],

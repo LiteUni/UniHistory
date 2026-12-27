@@ -16,17 +16,23 @@ use crate::support::{files, identifiers, json, program};
 /// Sessions of [Kimi Code](https://github.com/MoonshotAI/kimi-code): `sessions/<workspace>/session_<uuid>/` under its home directory, the main agent's journal `agents/main/wire.jsonl` next to `state.json`.
 ///
 /// An undo in the journal takes back the latest user turns; child sessions and the journals of subagents stay out.
+#[derive(Debug)]
 pub struct KimiAdapter {
     root: PathBuf,
 }
 
 impl KimiAdapter {
     /// An adapter for the Kimi Code home directory `root`.
-    pub fn new(root: PathBuf) -> KimiAdapter {
-        KimiAdapter { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
     /// The Kimi Code home directory: `KIMI_CODE_HOME`, or else `~/.kimi-code`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `KIMI_CODE_HOME` is unset or empty and the home directory cannot be located.
     pub fn default_root() -> Result<PathBuf> {
         match files::env_dir("KIMI_CODE_HOME") {
             Some(root) => Ok(root),
@@ -60,14 +66,14 @@ fn state(dir: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(dir.join("state.json")).ok()?).ok()
 }
 
-// Kimi titles an untitled session `New Session` until its first prompt names it
+// Kimi titles an untitled session `New Session` until its first prompt names it.
 fn title(state: &Value) -> Option<String> {
     json::string(&state["title"])
         .or_else(|| json::string(&state["customTitle"]))
         .filter(|title| !title.trim().is_empty() && title != "New Session")
 }
 
-// Kimi files the sessions of a directory under a slug of its last component and a hash of the whole path
+// Kimi files the sessions of a directory under a slug of its last component and a hash of the whole path.
 fn workspace(cwd: &str) -> String {
     let normalized = cwd.replace('\\', "/");
     let normalized = normalized.trim_end_matches('/');
@@ -103,13 +109,13 @@ impl Source for KimiAdapter {
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
         if root.is_file() {
-            return Ok(KimiAdapter::probe(root)?.into_iter().collect());
+            return Ok(Self::probe(root)?.into_iter().collect());
         }
         let mut sessions = Vec::new();
         for workspace in files::read_dir(&root.join("sessions"))? {
             for dir in files::read_dir(&workspace)? {
                 let wire = dir.join("agents").join("main").join("wire.jsonl");
-                if let Some(session) = KimiAdapter::probe(&wire)? {
+                if let Some(session) = Self::probe(&wire)? {
                     sessions.push(session);
                 }
             }
@@ -152,9 +158,9 @@ impl Source for KimiAdapter {
 }
 
 impl Adapter for KimiAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = format!("session_{}", identifiers::session_v4(export.seed));
-        // Kimi spells a Windows working directory with forward slashes, and refuses a session recorded for another directory
+        // Kimi spells a Windows working directory with forward slashes, and refuses a session recorded for another directory.
         let cwd = export.cwd.to_string_lossy().replace('\\', "/");
         let created = time::unix_millis(export.created);
         let mut writer = WireWriter::new(blobs, created);
@@ -182,7 +188,7 @@ impl Adapter for KimiAdapter {
         }
         let wire = main.join("wire.jsonl");
         files::create_new(&wire, writer.finish().as_bytes())?;
-        // Kimi only sees a session once its state exists, so it is written last
+        // Kimi only sees a session once its state exists, so it is written last.
         files::create_new(&dir.join("state.json"), state.to_string().as_bytes())?;
         Ok(NativeSession {
             id,

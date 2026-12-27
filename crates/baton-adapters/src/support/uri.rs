@@ -1,4 +1,7 @@
-// Editors and their agents record workspaces as `file://` URIs, with a slash before a Windows drive letter
+// Editors and their agents record workspaces as `file://` URIs, with a slash before a Windows drive letter.
+
+use std::fmt::Write;
+use std::str;
 
 pub(crate) fn from_path(path: &str) -> String {
     let path = path.replace('\\', "/");
@@ -10,7 +13,7 @@ pub(crate) fn from_path(path: &str) -> String {
         if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
             uri.push(char::from(byte));
         } else {
-            uri.push_str(&format!("%{byte:02X}"));
+            write!(uri, "%{byte:02X}").expect("writing to a string cannot fail");
         }
     }
     uri
@@ -24,16 +27,13 @@ pub(crate) fn path(uri: &str) -> Option<String> {
         let escaped = encoded
             .get(index + 1..index + 3)
             .filter(|_| encoded[index] == b'%')
-            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
-        match escaped {
-            Some(byte) => {
-                bytes.push(byte);
-                index += 3;
-            }
-            None => {
-                bytes.push(encoded[index]);
-                index += 1;
-            }
+            .and_then(|hex| u8::from_str_radix(str::from_utf8(hex).ok()?, 16).ok());
+        if let Some(byte) = escaped {
+            bytes.push(byte);
+            index += 3;
+        } else {
+            bytes.push(encoded[index]);
+            index += 1;
         }
     }
     let path = String::from_utf8(bytes).ok()?;
@@ -46,15 +46,15 @@ pub(crate) fn path(uri: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{from_path, path};
 
     #[test]
     fn workspace_paths_survive_their_uris() {
         assert_eq!(from_path("/home/me/my proj"), "file:///home/me/my%20proj");
         assert_eq!(from_path(r"C:\Users\me"), "file:///C:/Users/me");
-        for path in ["/home/me/my proj", "/tmp/项目", "C:/Users/me"] {
-            assert_eq!(super::path(&from_path(path)).as_deref(), Some(path));
+        for value in ["/home/me/my proj", "/tmp/项目", "C:/Users/me"] {
+            assert_eq!(path(&from_path(value)).as_deref(), Some(value));
         }
-        assert_eq!(super::path("/not/a/uri"), None);
+        assert_eq!(path("/not/a/uri"), None);
     }
 }

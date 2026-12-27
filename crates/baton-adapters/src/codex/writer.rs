@@ -6,19 +6,19 @@ use serde_json::{Value, json};
 
 use crate::support::{images, json};
 
-// The Codex version written into session_meta; newer versions resume rollouts of older ones
+// The Codex version written into session_meta; newer versions resume rollouts of older ones.
 const CLI_VERSION: &str = "0.144.4";
 
-// Builds a legacy rollout, which Codex replays from its response items and shows from its event messages
-// No turn_context and so no model: on resume Codex would restore the policies it records and stop injecting its developer instructions
+// Builds a legacy rollout, which Codex replays from its response items and shows from its event messages.
+// No turn_context and so no model: on resume Codex would restore the policies it records and stop injecting its developer instructions.
 pub(super) struct RolloutWriter<'a> {
     blobs: &'a Blobs,
     out: String,
 }
 
 impl<'a> RolloutWriter<'a> {
-    pub(super) fn new(blobs: &'a Blobs) -> RolloutWriter<'a> {
-        RolloutWriter {
+    pub(super) const fn new(blobs: &'a Blobs) -> Self {
+        Self {
             blobs,
             out: String::new(),
         }
@@ -34,7 +34,7 @@ impl<'a> RolloutWriter<'a> {
             "source": "cli",
             "model_provider": provider,
         });
-        self.push_record(created, "session_meta", meta);
+        self.push_record(created, "session_meta", &meta);
     }
 
     pub(super) fn push_events(&mut self, events: &[&Event]) -> Result<()> {
@@ -56,30 +56,30 @@ impl<'a> RolloutWriter<'a> {
                     self.push_record(
                         timestamp,
                         "event_msg",
-                        json!({"type": "user_message", "message": user.text, "images": urls}),
+                        &json!({"type": "user_message", "message": user.text, "images": urls}),
                     );
                     self.push_record(
                         timestamp,
                         "response_item",
-                        json!({"type": "message", "role": "user", "content": content}),
+                        &json!({"type": "message", "role": "user", "content": content}),
                     );
                 }
                 Body::Assistant(assistant) => {
                     self.push_record(
                         timestamp,
                         "event_msg",
-                        json!({"type": "agent_message", "message": assistant.text}),
+                        &json!({"type": "agent_message", "message": assistant.text}),
                     );
                     let content = [json!({"type": "output_text", "text": assistant.text})];
                     self.push_record(
                         timestamp,
                         "response_item",
-                        json!({"type": "message", "role": "assistant", "content": content}),
+                        &json!({"type": "message", "role": "assistant", "content": content}),
                     );
                 }
                 Body::ToolCall(call) => {
                     let item = json!({"type": "function_call", "name": call.name, "arguments": call.input.to_string(), "call_id": call.call_id});
-                    self.push_record(timestamp, "response_item", item);
+                    self.push_record(timestamp, "response_item", &item);
                 }
                 Body::ToolResult(result) => {
                     let output = if result.images.is_empty() {
@@ -93,13 +93,13 @@ impl<'a> RolloutWriter<'a> {
                         json!(items)
                     };
                     let item = json!({"type": "function_call_output", "call_id": result.call_id, "output": output});
-                    self.push_record(timestamp, "response_item", item);
+                    self.push_record(timestamp, "response_item", &item);
                 }
                 Body::Compaction(compaction) => {
                     self.push_record(
                         timestamp,
                         "compacted",
-                        json!({"message": compaction.summary}),
+                        &json!({"message": compaction.summary}),
                     );
                 }
                 Body::Thinking(_) | Body::Meta(_) => {}
@@ -112,7 +112,7 @@ impl<'a> RolloutWriter<'a> {
         self.out
     }
 
-    fn push_record(&mut self, timestamp: &str, kind: &str, payload: Value) {
+    fn push_record(&mut self, timestamp: &str, kind: &str, payload: &Value) {
         let record = json!({"timestamp": timestamp, "type": kind, "payload": payload});
         json::push_line(&mut self.out, &record);
     }

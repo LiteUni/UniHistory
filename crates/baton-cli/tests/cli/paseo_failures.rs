@@ -1,10 +1,11 @@
-//! Failures the `baton` binary must report without losing work: partly failing imports, bad paths and backups, ambiguous or never imported Paseo references, and the registrations and provider sessions of Paseo agents while materializing, with a fake `paseo` command standing in for the daemon
+//! Failures the `baton` binary must report without losing work: partly failing imports, bad paths and backups, ambiguous or never imported Paseo references, and the registrations and provider sessions of Paseo agents while materializing, with a fake `paseo` command standing in for the daemon.
 #![cfg(unix)]
 
 use std::fs;
 
-use super::support::{Home, append, claude_session, jsonl, last_claude_uuid};
 use serde_json::json;
+
+use super::support::{Home, append, claude_session, jsonl, last_claude_uuid};
 
 const CLAUDE_ID: &str = "11111111-1111-4111-8111-111111111111";
 const PI_SESSION: &str = ".pi/agent/sessions/--project--/2026-01-01T00-00-00-000Z_pi-1.jsonl";
@@ -24,7 +25,7 @@ fn pi_session(home: &Home) -> String {
     home.sessions(&[]).remove(0)
 }
 
-// Moves the session past everything exported from it
+// Moves the session past everything exported from it.
 fn answer_in_pi(home: &Home) {
     append(
         &home.path(PI_SESSION),
@@ -35,7 +36,7 @@ fn answer_in_pi(home: &Home) {
     home.baton(&["import", "--agent", "pi"]);
 }
 
-// Continues the only Claude Code transcript, as chatting with the Paseo agent wrapping it does
+// Continues the only Claude Code transcript, as chatting with the Paseo agent wrapping it does.
 fn continue_claude(home: &Home) {
     let transcript = home.claude_transcripts().remove(0);
     let last = last_claude_uuid(&transcript);
@@ -58,7 +59,7 @@ fn paseo_agent(home: &Home, id: &str, provider: &str, handle: &str) {
     .unwrap();
 }
 
-// Pi keeps a directory per project there, so a file breaks reading its whole store
+// Pi keeps a directory per project there, so a file breaks reading its whole store.
 fn break_pi(home: &Home) {
     let sessions = home.path(".pi/agent/sessions");
     fs::create_dir_all(&sessions).unwrap();

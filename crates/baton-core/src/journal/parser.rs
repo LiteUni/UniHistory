@@ -6,6 +6,10 @@ use crate::{Draft, Info};
 /// Turns the lines of one native session file into tree nodes.
 pub trait Parser {
     /// Interprets the JSON value of the line starting at byte `offset`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the line cannot be parsed into a valid tree node.
     fn line(&mut self, offset: u64, value: Value) -> Result<Line>;
 
     /// The session level facts gathered from the lines, once all of them have been read.
@@ -13,6 +17,7 @@ pub trait Parser {
 }
 
 /// How a line takes part in the conversation tree.
+#[derive(Debug)]
 pub enum Line {
     /// The line is an entry of the tree.
     Node(Node),
@@ -23,6 +28,7 @@ pub enum Line {
 }
 
 /// An entry of the conversation tree.
+#[derive(Debug)]
 pub struct Node {
     /// The native id of the entry.
     pub id: String,

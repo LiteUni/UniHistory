@@ -6,12 +6,13 @@ use serde_json::Value;
 
 use crate::{Body, Event, hash};
 
-// What Claude Code records as the model of messages no model produced, which old pi data also stores as a model, and what baton writes for a provider or model the session never named
+// What Claude Code records as the model of messages no model produced, which old pi data also stores as a model, and what baton writes for a provider or model the session never named.
 const SYNTHETIC: &str = "<synthetic>";
 
 /// The events an export writes: everything after the last reset, without thinking and meta events.
 ///
 /// Thinking is private or signed by its provider, so it stays in the unified session but is never handed to another agent; meta events describe the session rather than the conversation.
+#[must_use]
 pub fn events<'a>(path: &[&'a Event]) -> Vec<&'a Event> {
     let start = path
         .iter()
@@ -33,7 +34,7 @@ pub fn digest<'a>(bodies: impl IntoIterator<Item = &'a Body>) -> String {
     })
 }
 
-// Codex stores no error flag on tool results, so it cannot take part in the comparison
+// Codex stores no error flag on tool results, so it cannot take part in the comparison.
 fn portable(body: &Body) -> Value {
     let mut value = serde_json::to_value(body).expect("event bodies serialize to JSON");
     if let Body::ToolResult(_) = body {
@@ -45,17 +46,18 @@ fn portable(body: &Body) -> Value {
     value
 }
 
-/// A model a meta event of type `model` names
+/// A model a meta event of type `model` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Model<'a> {
-    /// The provider, when the agent recorded it apart from the model
+    /// The provider, when the agent recorded it apart from the model.
     pub provider: Option<&'a str>,
-    /// The model id; agents that record no provider apart may prefix it with one and a slash
+    /// The model id; agents that record no provider apart may prefix it with one and a slash.
     pub id: &'a str,
 }
 
 impl<'a> Model<'a> {
-    /// The provider and the bare model id, taking the provider from before the first slash of the id when none was recorded apart
+    /// The provider and the bare model id, taking the provider from before the first slash of the id when none was recorded apart.
+    #[must_use]
     pub fn split(&self) -> (Option<&'a str>, &'a str) {
         match self.id.split_once('/') {
             Some((provider, id))
@@ -68,7 +70,8 @@ impl<'a> Model<'a> {
     }
 }
 
-/// The model in force at each event of a branch
+/// The model in force at each event of a branch.
+#[derive(Clone, Debug)]
 pub struct Models<'a> {
     first: Option<Model<'a>>,
     last: Option<Model<'a>>,
@@ -76,9 +79,10 @@ pub struct Models<'a> {
 }
 
 impl<'a> Models<'a> {
-    /// Reads the model meta events of a whole branch, such as [`Session::path`](crate::Session::path)
-    pub fn new(path: &[&'a Event]) -> Models<'a> {
-        let mut models = Models {
+    /// Reads the model meta events of a whole branch, such as [`Session::path`](crate::Session::path).
+    #[must_use]
+    pub fn new(path: &[&'a Event]) -> Self {
+        let mut models = Self {
             first: None,
             last: None,
             by_event: HashMap::new(),
@@ -95,18 +99,20 @@ impl<'a> Models<'a> {
         models
     }
 
-    /// The model the latest meta event before `event` names, or else the first model the branch names
+    /// The model the latest meta event before `event` names, or else the first model the branch names.
+    #[must_use]
     pub fn at(&self, event: &Event) -> Option<Model<'a>> {
         self.by_event.get(event.id.as_str()).copied().or(self.first)
     }
 
-    /// The model the last meta event of the branch names
-    pub fn last(&self) -> Option<Model<'a>> {
+    /// The model the last meta event of the branch names.
+    #[must_use]
+    pub const fn last(&self) -> Option<Model<'a>> {
         self.last
     }
 }
 
-/// The model this body's meta event names
+/// The model this body's meta event names.
 pub(crate) fn model(body: &Body) -> Option<Model<'_>> {
     match body {
         Body::Meta(meta) if meta["type"] == "model" => {
@@ -129,8 +135,8 @@ pub(crate) fn model(body: &Body) -> Option<Model<'_>> {
 mod tests {
     use serde_json::json;
 
-    use super::*;
-    use crate::{Agent, Assistant, Draft, Thinking, ToolResult, User};
+    use super::{Model, Models, digest, events, model};
+    use crate::{Agent, Assistant, Body, Draft, Event, Thinking, ToolResult, User};
 
     fn draft(body: Body) -> Draft {
         Draft {

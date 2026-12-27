@@ -13,7 +13,7 @@ use crate::devin::writer;
 use crate::support::model::UNKNOWN;
 use crate::support::{files, identifiers, program, sqlite};
 
-// The main chain from its root to the tip `?2`; retries, edits and subagents leave other trees in the forest
+// The main chain from its root to the tip `?2`; retries, edits and subagents leave other trees in the forest.
 const CHAIN: &str = "
 WITH RECURSIVE chain(node_id, parent_node_id, chat_message, created_at, metadata, depth) AS (
   SELECT node_id, parent_node_id, chat_message, created_at, metadata, 0
@@ -29,17 +29,23 @@ FROM chain ORDER BY depth DESC";
 /// Sessions of [Devin CLI](https://docs.devin.ai/cli): rows of its SQLite database `sessions.db`, read and inserted directly.
 ///
 /// The messages of a session form a forest whose active conversation is the chain ending at the session's `main_chain_id`.
+#[derive(Debug)]
 pub struct DevinAdapter {
     db: PathBuf,
 }
 
 impl DevinAdapter {
     /// An adapter for the Devin session database `db`.
-    pub fn new(db: PathBuf) -> DevinAdapter {
-        DevinAdapter { db }
+    #[must_use]
+    pub const fn new(db: PathBuf) -> Self {
+        Self { db }
     }
 
     /// The session database: `sessions.db` in `DEVIN_SESSIONS_DIR`, or else in `devin/cli` under `XDG_DATA_HOME` or `~/.local/share`, or under `%APPDATA%` on Windows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `DEVIN_SESSIONS_DIR` is unset and the platform data directory cannot be located.
     pub fn default_db() -> Result<PathBuf> {
         if let Some(dir) = files::env_dir("DEVIN_SESSIONS_DIR") {
             return Ok(dir.join("sessions.db"));
@@ -64,7 +70,7 @@ impl Source for DevinAdapter {
             return Ok(Vec::new());
         }
         let connection = sqlite::open_read_only(&db)?;
-        // Hidden sessions belong to helper agents such as the summarizer
+        // Hidden sessions belong to helper agents such as the summarizer.
         let mut statement = connection.prepare(
             "SELECT s.id, s.title FROM sessions s WHERE s.hidden = 0 AND s.main_chain_id IS NOT NULL",
         )?;
@@ -108,7 +114,7 @@ impl Source for DevinAdapter {
         let mut model = None;
         for node in nodes {
             let node = node?;
-            // A damaged forest can loop back onto its own chain
+            // A damaged forest can loop back onto its own chain.
             if !seen.insert(node.id) {
                 break;
             }
@@ -118,7 +124,7 @@ impl Source for DevinAdapter {
             info: Info {
                 cwd: Some(cwd),
                 title: title.filter(|title| !title.trim().is_empty()),
-                created: time::from_unix_millis(created * 1000),
+                created: created.checked_mul(1000).and_then(time::from_unix_millis),
             },
             drafts,
             continued: false,
@@ -132,7 +138,7 @@ impl Adapter for DevinAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         if !self.db.is_file() {
             bail!(
                 "Devin has not created {} yet, run `devin` once first",
@@ -140,8 +146,9 @@ impl Adapter for DevinAdapter {
             );
         }
         let nodes = writer::nodes(export.events, export.models, blobs)?;
+        let node_count = i64::try_from(nodes.len())?;
         let id = identifiers::session_v4(export.seed).to_string();
-        // The newest session is the one Devin lists first and continues
+        // The newest session is the one Devin lists first and continues.
         let activity = time::unix_millis(&time::now()).div_euclid(1000);
         let mut connection = sqlite::open_read_write(&self.db)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -155,7 +162,7 @@ impl Adapter for DevinAdapter {
                 time::unix_millis(export.created).div_euclid(1000),
                 activity,
                 export.title,
-                nodes.len() as i64 - 1,
+                node_count - 1,
             ],
         )?;
         {
@@ -164,10 +171,12 @@ impl Adapter for DevinAdapter {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for (index, node) in nodes.iter().enumerate() {
+                let node_id = i64::try_from(index)?;
+                let parent_id = (node_id > 0).then_some(node_id - 1);
                 insert.execute(params![
                     id,
-                    index as i64,
-                    index.checked_sub(1).map(|parent| parent as i64),
+                    node_id,
+                    parent_id,
                     node.chat_message.to_string(),
                     node.created,
                 ])?;

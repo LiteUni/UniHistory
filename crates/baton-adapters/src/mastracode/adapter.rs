@@ -13,7 +13,7 @@ use crate::mastracode::parser::{self, Row};
 use crate::mastracode::{project, writer};
 use crate::support::{files, identifiers, program, sqlite};
 
-// The tables MastraCode creates on every start, so baton can create a missing database the same way
+// The tables MastraCode creates on every start, so baton can create a missing database the same way.
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS mastra_threads (
   "id" TEXT NOT NULL PRIMARY KEY,
@@ -39,17 +39,23 @@ CREATE INDEX IF NOT EXISTS idx_messages_thread_resource_created_at ON mastra_mes
 /// Sessions of [MastraCode](https://github.com/mastra-ai/mastra/tree/main/mastracode): threads of its SQLite database `mastra.db`, read and inserted directly.
 ///
 /// MastraCode folds tool results into the calls that produced them and files threads under a resource derived from the project's git remote or directory, which a written thread gets too.
+#[derive(Debug)]
 pub struct MastracodeAdapter {
     db: PathBuf,
 }
 
 impl MastracodeAdapter {
     /// An adapter for the MastraCode database `db`.
-    pub fn new(db: PathBuf) -> MastracodeAdapter {
-        MastracodeAdapter { db }
+    #[must_use]
+    pub const fn new(db: PathBuf) -> Self {
+        Self { db }
     }
 
     /// The database: `MASTRA_DB_PATH`, or else `mastra.db` in `MASTRA_APP_DATA_DIR` or in the platform's application data directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `MASTRA_DB_PATH` and `MASTRA_APP_DATA_DIR` are unset or empty and the platform data directory cannot be located.
     pub fn default_db() -> Result<PathBuf> {
         if let Some(db) = files::env_dir("MASTRA_DB_PATH") {
             return Ok(db);
@@ -78,7 +84,7 @@ impl Source for MastracodeAdapter {
             return Ok(Vec::new());
         }
         let connection = sqlite::open_read_only(&db)?;
-        // Forked subagent threads are clones MastraCode hides itself
+        // Forked subagent threads are clones MastraCode hides itself.
         let mut statement = connection.prepare(
             "SELECT t.id, t.title, t.\"updatedAt\" FROM mastra_threads t
              WHERE EXISTS (SELECT 1 FROM mastra_messages m WHERE m.thread_id = t.id)
@@ -144,10 +150,10 @@ impl Source for MastracodeAdapter {
 }
 
 impl Adapter for MastracodeAdapter {
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let project = project::detect(export.cwd);
         let messages = writer::messages(export.events, blobs)?;
-        // The newest thread of a project is the one MastraCode resumes
+        // The newest thread of a project is the one MastraCode resumes.
         let mut updated = time::now();
         if let Some(last) = messages.last() {
             updated = updated.max(last.created.clone());

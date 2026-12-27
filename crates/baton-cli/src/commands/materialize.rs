@@ -12,7 +12,7 @@ use super::{export, import};
 
 enum Target {
     Adapter(Box<dyn Adapter>),
-    // Paseo keeps no sessions of its own and writes through the adapters of its providers
+    // Paseo keeps no sessions of its own and writes through the adapters of its providers.
     Paseo(Paseo),
 }
 
@@ -20,7 +20,7 @@ pub(crate) fn run(baton: &mut Baton, agents: &[Agent], backup: Option<&Path>) ->
     if backup.is_some() && !agents.contains(&Agent::Rikkahub) {
         bail!("--backup is only valid with rikkahub");
     }
-    // Every target is set up before any is written, so a missing option fails the whole command
+    // Every target is set up before any is written, so a missing option fails the whole command.
     let mut targets = Vec::new();
     for (position, &agent) in agents.iter().enumerate() {
         if agents[..position].contains(&agent) {
@@ -47,7 +47,7 @@ fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
     let agent = adapter.agent();
     let natives = match adapter.discover(None) {
         Ok(natives) => natives,
-        // The backup was named on the command line, so one that cannot be read fails the command
+        // The backup was named on the command line, so one that cannot be read fails the command.
         Err(error) if agent == Agent::Rikkahub => return Err(error),
         Err(error) => {
             eprintln!("baton: {agent}: {error:#}");
@@ -58,7 +58,7 @@ fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
     import::import_sessions(baton, adapter, &natives, &mut tally);
     import::finish(baton, &tally)?;
     baton.refresh()?;
-    // Whoever registered them, Paseo agents keep opening the provider sessions they point at
+    // Whoever registered them, Paseo agents keep opening the provider sessions they point at.
     let protected = if Paseo::supports(agent) {
         wrapped_natives(
             agent,
@@ -75,7 +75,7 @@ fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
     Ok(())
 }
 
-// Restores every session that was a Paseo agent under each of its providers Paseo has turned on, except where an archived agent holds it; without a running daemon only the provider sessions are written
+// Restores every session that was a Paseo agent under each of its providers Paseo has turned on, except where an archived agent holds it; without a running daemon only the provider sessions are written.
 fn materialize_paseo(baton: &mut Baton, paseo: &Paseo) -> Result<()> {
     let agents = paseo.discover()?;
     let mut tally = import::Tally::default();
@@ -107,7 +107,7 @@ fn materialize_paseo(baton: &mut Baton, paseo: &Paseo) -> Result<()> {
     }
     let mut summary = Materialized::default();
     for (adapter, natives, mut ids) in discovered {
-        // Registering its provider session again makes Paseo restore an archived agent
+        // Registering its provider session again makes Paseo restore an archived agent.
         for agent in agents
             .inactive
             .iter()
@@ -128,7 +128,7 @@ fn materialize_paseo(baton: &mut Baton, paseo: &Paseo) -> Result<()> {
     Ok(())
 }
 
-// The session an inactive Paseo agent holds: the one linked to it, or else the one holding its provider session
+// The session an inactive Paseo agent holds: the one linked to it, or else the one holding its provider session.
 fn held_session(baton: &Baton, agent: &PaseoAgent) -> Result<Option<String>> {
     match baton
         .index
@@ -139,7 +139,7 @@ fn held_session(baton: &Baton, agent: &PaseoAgent) -> Result<Option<String>> {
     }
 }
 
-// Registers the provider session each session was just materialized to, and only once Paseo holds that registration deletes the ones baton made for older provider sessions, whose sessions materializing then removes unless another Paseo agent opens them
+// Registers the provider session each session was just materialized to, and only once Paseo holds that registration deletes the ones baton made for older provider sessions, whose sessions materializing then removes unless another Paseo agent opens them.
 fn replace_registrations(
     baton: &mut Baton,
     paseo: &Paseo,
@@ -216,7 +216,7 @@ fn replace_registrations(
     baton.refresh()
 }
 
-// The provider session materializing left at the active leaf: the newest one linked, when it was exported at that leaf or the leaf came from it
+// The provider session materializing left at the active leaf: the newest one linked, when it was exported at that leaf or the leaf came from it.
 fn current_native<'a>(
     baton: &Baton,
     session: &Session,
@@ -242,7 +242,7 @@ fn current_native<'a>(
     Ok(holds_leaf.then_some(native))
 }
 
-// Whether a Paseo agent baton registered for an older provider session can go: Paseo still points it at that provider session, the index gives this session both, and nothing was added to the provider session since baton wrote it
+// Whether a Paseo agent baton registered for an older provider session can go: Paseo still points it at that provider session, the index gives this session both, and nothing was added to the provider session since baton wrote it.
 fn obsolete_registration(
     baton: &Baton,
     adapter: &dyn Adapter,
@@ -296,7 +296,7 @@ fn obsolete_registration(
     baton.untouched_export(adapter, native_link, native)
 }
 
-// The provider sessions Paseo agents point at, including inactive agents Paseo can open again
+// The provider sessions Paseo agents point at, including inactive agents Paseo can open again.
 fn wrapped_natives(
     provider: Agent,
     natives: &[NativeSession],

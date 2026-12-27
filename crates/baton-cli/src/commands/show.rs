@@ -5,7 +5,7 @@ use baton_core::{Baton, Direction};
 
 use crate::{render, resolve};
 
-pub(crate) fn run(baton: &mut Baton, query: &str) -> Result<()> {
+pub(crate) fn run(baton: &Baton, query: &str) -> Result<()> {
     let id = resolve::session_id(baton, query)?;
     let session = baton.store.load(&id)?;
     let meta = &session.meta;
@@ -50,7 +50,7 @@ pub(crate) fn run(baton: &mut Baton, query: &str) -> Result<()> {
         writeln!(output)?;
     }
     for branch in session.branches() {
-        let leaf = branch.last().unwrap();
+        let leaf = branch.last().expect("branch path includes its leaf");
         let text = branch
             .iter()
             .rev()

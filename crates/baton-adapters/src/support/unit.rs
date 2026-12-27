@@ -49,7 +49,7 @@ pub(crate) fn units<'a>(events: &[&'a Event]) -> Vec<Unit<'a>> {
             },
             Body::ToolResult(result) => units.push(Unit::ToolResult(event, result)),
             Body::Compaction(compaction) => {
-                units.push(Unit::Compaction(event, &compaction.summary))
+                units.push(Unit::Compaction(event, &compaction.summary));
             }
             Body::Thinking(_) | Body::Meta(_) => {}
         }
@@ -67,7 +67,7 @@ pub(crate) struct Reply<'a> {
 
 // Every text block of an assistant run starts a reply, so text and calls keep their order
 pub(crate) fn replies<'a>(run: &[&'a Event]) -> Vec<Reply<'a>> {
-    let mut replies: Vec<Reply> = Vec::new();
+    let mut replies: Vec<Reply<'_>> = Vec::new();
     for &event in run {
         match &event.body {
             Body::Assistant(assistant) => replies.push(Reply {
@@ -98,7 +98,7 @@ pub(crate) struct Segment<'a> {
 
 // A text after a call starts a new segment, so texts and calls keep their order
 pub(crate) fn segments<'a>(run: &[&'a Event]) -> Vec<Segment<'a>> {
-    let mut segments: Vec<Segment> = Vec::new();
+    let mut segments: Vec<Segment<'_>> = Vec::new();
     for &event in run {
         match &event.body {
             Body::Assistant(assistant) => match segments.last_mut() {

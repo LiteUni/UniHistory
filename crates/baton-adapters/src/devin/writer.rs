@@ -7,14 +7,14 @@ use crate::devin::parser::{COMPACTION_EXTENSION, SUMMARY_PREAMBLE};
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images};
 
-// A `message_nodes` row before it joins the chain
+// A `message_nodes` row before it joins the chain.
 pub(super) struct Node {
     pub(super) chat_message: Value,
     pub(super) created: i64,
 }
 
-// One node per message, chained in order
-pub(super) fn nodes(events: &[&Event], models: &Models, blobs: &Blobs) -> Result<Vec<Node>> {
+// One node per message, chained in order.
+pub(super) fn nodes(events: &[&Event], models: &Models<'_>, blobs: &Blobs) -> Result<Vec<Node>> {
     let mut nodes = Vec::new();
     for unit in unit::units(events) {
         match unit {
@@ -55,7 +55,7 @@ pub(super) fn nodes(events: &[&Event], models: &Models, blobs: &Blobs) -> Result
                 nodes.push(node(event, message));
             }
             Unit::Compaction(event, summary) => {
-                // The model sees it as a user message, but titles and search only pick up typed input
+                // The model sees it as a user message, but titles and search only pick up typed input.
                 let text = format!("{SUMMARY_PREAMBLE}{summary}");
                 let mut message = message(event, "user", &text, Some(false));
                 message["metadata"]["extensions"] = json!({COMPACTION_EXTENSION: true});
@@ -66,7 +66,7 @@ pub(super) fn nodes(events: &[&Event], models: &Models, blobs: &Blobs) -> Result
     Ok(nodes)
 }
 
-// Every native message carries these metadata keys, so Devin's strict parsing finds them all
+// Every native message carries these metadata keys, so Devin's strict parsing finds them all.
 fn message(event: &Event, role: &str, content: &str, is_user_input: Option<bool>) -> Value {
     let telemetry = match role {
         "assistant" => json!({"source": "assistant", "operation": "inference"}),
@@ -89,7 +89,7 @@ fn message(event: &Event, role: &str, content: &str, is_user_input: Option<bool>
     })
 }
 
-// baton keeps no image dimensions, which leaves them zero
+// baton keeps no image dimensions, which leaves them zero.
 fn attach(message: &mut Value, attached: &[Image], blobs: &Blobs) -> Result<()> {
     if attached.is_empty() {
         return Ok(());

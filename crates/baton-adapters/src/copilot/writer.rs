@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use crate::support::unit::{self, Unit};
 use crate::support::{identifiers, images, json};
 
-// The Copilot version written into session.start; newer versions resume sessions of older ones
+// The Copilot version written into session.start; newer versions resume sessions of older ones.
 const COPILOT_VERSION: &str = "1.0.70";
 
-// Builds a Copilot event log: one record per line, each the parent of the next, with nondecreasing timestamps
+// Builds a Copilot event log: one record per line, each the parent of the next, with nondecreasing timestamps.
 pub(super) struct EventWriter<'a> {
     blobs: &'a Blobs,
     out: String,
@@ -20,8 +20,8 @@ pub(super) struct EventWriter<'a> {
 }
 
 impl<'a> EventWriter<'a> {
-    pub(super) fn new(blobs: &'a Blobs) -> EventWriter<'a> {
-        EventWriter {
+    pub(super) fn new(blobs: &'a Blobs) -> Self {
+        Self {
             blobs,
             out: String::new(),
             parent: None,
@@ -33,10 +33,10 @@ impl<'a> EventWriter<'a> {
     pub(super) fn push_start(&mut self, id: &str, created: &str, cwd: &str) {
         let data = json!({"sessionId": id, "version": 1, "producer": "baton", "copilotVersion": COPILOT_VERSION,
                           "startTime": created, "context": {"cwd": cwd}, "alreadyInUse": false, "remoteSteerable": false});
-        self.push(created, "session.start", data);
+        self.push(created, "session.start", &data);
     }
 
-    // Copilot moves results next to their calls before it calls the model, so the log keeps the exact order
+    // Copilot moves results next to their calls before it calls the model, so the log keeps the exact order.
     pub(super) fn push_events(&mut self, events: &[&Event]) -> Result<()> {
         for unit in unit::units(events) {
             match unit {
@@ -56,13 +56,13 @@ impl<'a> EventWriter<'a> {
                     if !attachments.is_empty() {
                         data["attachments"] = json!(attachments);
                     }
-                    self.push(&event.timestamp, "user.message", data);
+                    self.push(&event.timestamp, "user.message", &data);
                 }
                 Unit::Assistant(run) => {
                     for reply in unit::replies(&run) {
                         let mut data =
                             json!({"messageId": identifiers::uuid_v4(), "content": reply.text});
-                        // Untyped requests whose ids start with `custom_` would be taken for custom grammar tools
+                        // Untyped requests whose ids start with `custom_` would be taken for custom grammar tools.
                         let requests: Vec<Value> = reply
                             .calls
                             .iter()
@@ -71,10 +71,10 @@ impl<'a> EventWriter<'a> {
                         if !requests.is_empty() {
                             data["toolRequests"] = json!(requests);
                         }
-                        self.push(&reply.event.timestamp, "assistant.message", data);
+                        self.push(&reply.event.timestamp, "assistant.message", &data);
                         for call in &reply.calls {
                             let start = json!({"toolCallId": call.call_id, "toolName": call.name, "arguments": call.input});
-                            self.push(&reply.event.timestamp, "tool.execution_start", start);
+                            self.push(&reply.event.timestamp, "tool.execution_start", &start);
                         }
                     }
                 }
@@ -90,11 +90,11 @@ impl<'a> EventWriter<'a> {
                     if result.is_error {
                         data["error"] = json!({"message": result.text});
                     }
-                    self.push(&event.timestamp, "tool.execution_complete", data);
+                    self.push(&event.timestamp, "tool.execution_complete", &data);
                 }
                 Unit::Compaction(event, summary) => {
                     let data = json!({"success": true, "summaryContent": summary});
-                    self.push(&event.timestamp, "session.compaction_complete", data);
+                    self.push(&event.timestamp, "session.compaction_complete", &data);
                 }
             }
         }
@@ -105,7 +105,7 @@ impl<'a> EventWriter<'a> {
         self.out
     }
 
-    // Writes the asset record before the first record that refers to it, and returns the reference
+    // Writes the asset record before the first record that refers to it, and returns the reference.
     fn asset(&mut self, timestamp: &str, image: &Image) -> Result<Value> {
         let asset = format!("sha256:{}", image.blob);
         let length = if let Some(&length) = self.assets.get(&asset) {
@@ -115,7 +115,7 @@ impl<'a> EventWriter<'a> {
             let length = bytes.len();
             let data = json!({"assetId": asset, "type": "image", "mimeType": image.mime,
                               "byteLength": length, "data": images::encode(&bytes)});
-            self.push(timestamp, "session.binary_asset", data);
+            self.push(timestamp, "session.binary_asset", &data);
             self.assets.insert(asset.clone(), length);
             length
         };
@@ -123,9 +123,9 @@ impl<'a> EventWriter<'a> {
         Ok(json!({"assetId": asset, "mimeType": image.mime, "byteLength": length}))
     }
 
-    fn push(&mut self, timestamp: &str, kind: &str, data: Value) {
+    fn push(&mut self, timestamp: &str, kind: &str, data: &Value) {
         if timestamp > self.timestamp.as_str() {
-            self.timestamp = timestamp.to_owned();
+            timestamp.clone_into(&mut self.timestamp);
         }
         let id = identifiers::uuid_v4();
         let record = json!({"type": kind, "data": data, "id": id, "timestamp": self.timestamp, "parentId": self.parent});

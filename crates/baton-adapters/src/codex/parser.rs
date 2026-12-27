@@ -8,32 +8,28 @@ use serde_json::{Value, json};
 use crate::support::normalize::{self, Content};
 use crate::support::{images, json};
 
-// Reads the records of a Codex rollout, a flat list whose order is the conversation
+// Reads the records of a Codex rollout, a flat list whose order is the conversation.
 pub(super) struct RolloutParser<'a> {
     blobs: &'a Blobs,
-    // Whether the parser continues an earlier read, which never saw the turns before the cursor
+    // Whether the parser continues an earlier read, which never saw the turns before the cursor.
     continuing: bool,
     last: Option<String>,
     provider: Option<String>,
     model: Option<String>,
-    // The node before each user turn, so a rollback can return to it
+    // The node before each user turn, so a rollback can return to it.
     turns: Vec<(Option<String>, Option<String>)>,
     info: Info,
 }
 
-// A tool output, which only some Codex versions mark as failed
+// A tool output, which only some Codex versions mark as failed.
 struct Output {
     content: Content,
     is_error: bool,
 }
 
 impl<'a> RolloutParser<'a> {
-    pub(super) fn new(
-        blobs: &'a Blobs,
-        leaf: Option<&str>,
-        provider: Option<String>,
-    ) -> RolloutParser<'a> {
-        RolloutParser {
+    pub(super) fn new(blobs: &'a Blobs, leaf: Option<&str>, provider: Option<String>) -> Self {
+        Self {
             blobs,
             continuing: leaf.is_some(),
             last: leaf.map(String::from),
@@ -44,7 +40,7 @@ impl<'a> RolloutParser<'a> {
         }
     }
 
-    // Legacy rollouts replay response items; paginated ones, with ordinals, keep the conversation in completed turn items
+    // Legacy rollouts replay response items; paginated ones, with ordinals, keep the conversation in completed turn items.
     fn bodies(&mut self, record: &Value) -> Result<Vec<Body>> {
         let payload = &record["payload"];
         let paginated = record.get("ordinal").is_some();
@@ -69,11 +65,11 @@ impl<'a> RolloutParser<'a> {
                 "item_completed" if paginated => self.completed_item(&payload["item"])?,
                 _ => Vec::new(),
             },
-            "compacted" => match json::string(&payload["message"]) {
-                Some(summary) => vec![Body::Compaction(Compaction { summary })],
-                // Remote compaction keeps only encrypted state, so the visible history stays in force
-                None => vec![Body::Meta(json!({"type": "compaction"}))],
-            },
+            "compacted" => json::string(&payload["message"]).map_or_else(
+                // Remote compaction keeps only encrypted state, so the visible history stays in force.
+                || vec![Body::Meta(json!({"type": "compaction"}))],
+                |summary| vec![Body::Compaction(Compaction { summary })],
+            ),
             _ => Vec::new(),
         };
         Ok(bodies)
@@ -178,7 +174,7 @@ impl<'a> RolloutParser<'a> {
                     is_error: false,
                 }
             }
-            // Older versions stored the output with a success flag
+            // Older versions stored the output with a success flag.
             Value::Object(fields) => Output {
                 content: self.output(&output["content"])?.content,
                 is_error: fields.get("success") == Some(&Value::Bool(false)),
@@ -195,10 +191,7 @@ impl<'a> RolloutParser<'a> {
     }
 
     fn completed_item(&mut self, item: &Value) -> Result<Vec<Body>> {
-        let blocks = item["content"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let blocks = item["content"].as_array().map_or(&[][..], Vec::as_slice);
         let bodies = match item["type"].as_str().unwrap_or_default() {
             "UserMessage" => {
                 self.turns.push((self.last.clone(), self.model.clone()));
@@ -243,7 +236,7 @@ impl<'a> RolloutParser<'a> {
                     self.last = before;
                     self.model = model;
                 }
-                // An incremental read never saw the turns it would have to undo
+                // An incremental read never saw the turns it would have to undo.
                 None if self.continuing => return Line::Restart,
                 None => {
                     self.last = None;
@@ -257,19 +250,20 @@ impl<'a> RolloutParser<'a> {
 }
 
 impl Parser for RolloutParser<'_> {
-    fn line(&mut self, offset: u64, record: Value) -> Result<Line> {
-        let payload = &record["payload"];
-        match (record["type"].as_str(), payload["type"].as_str()) {
+    fn line(&mut self, offset: u64, value: Value) -> Result<Line> {
+        let payload = &value["payload"];
+        match (value["type"].as_str(), payload["type"].as_str()) {
             (Some("session_meta"), _) => {
                 self.info.cwd = json::string(&payload["cwd"]);
                 self.info.created = payload["timestamp"]
                     .as_str()
-                    .or(record["timestamp"].as_str())
+                    .or_else(|| value["timestamp"].as_str())
                     .and_then(time::normalize);
                 return Ok(Line::Skip);
             }
             (Some("event_msg"), Some("thread_name_updated")) => {
-                self.info.title = json::string(&payload["thread_name"]).or(self.info.title.take());
+                self.info.title =
+                    json::string(&payload["thread_name"]).or_else(|| self.info.title.take());
                 return Ok(Line::Skip);
             }
             (Some("event_msg"), Some("thread_rolled_back")) => {
@@ -277,13 +271,13 @@ impl Parser for RolloutParser<'_> {
             }
             _ => {}
         }
-        let bodies = self.bodies(&record)?;
+        let bodies = self.bodies(&value)?;
         if bodies.is_empty() {
             return Ok(Line::Skip);
         }
         let fallback = self.info.created.clone().unwrap_or_else(time::now);
-        let timestamp = json::timestamp(&record["timestamp"], &fallback);
-        // Rollout records have no ids, so their byte offsets stand in
+        let timestamp = json::timestamp(&value["timestamp"], &fallback);
+        // Rollout records have no ids, so their byte offsets stand in.
         let id = offset.to_string();
         let parent = self.last.replace(id.clone());
         let native_entry_id = json::string(&payload["id"]);
@@ -308,14 +302,14 @@ impl Parser for RolloutParser<'_> {
     }
 }
 
-// The string elements of a JSON array
+// The string elements of a JSON array.
 fn strings(value: &Value) -> Vec<&str> {
-    let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let items = value.as_array().map_or(&[][..], Vec::as_slice);
     items.iter().filter_map(Value::as_str).collect()
 }
 
-// The string field `key` of each element of a JSON array
+// The string field `key` of each element of a JSON array.
 fn strings_at<'a>(value: &'a Value, key: &str) -> Vec<&'a str> {
-    let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let items = value.as_array().map_or(&[][..], Vec::as_slice);
     items.iter().filter_map(|item| item[key].as_str()).collect()
 }

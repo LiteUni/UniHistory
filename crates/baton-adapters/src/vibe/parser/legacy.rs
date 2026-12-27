@@ -20,7 +20,7 @@ pub(in crate::vibe) fn read(
     let created = meta["start_time"].as_str().and_then(time::normalize);
     let saved = meta["end_time"].as_str().and_then(time::normalize);
     let started = created.clone().unwrap_or_else(time::now);
-    // Messages have no timestamps, and lines read after a cursor came with the last save
+    // Messages have no timestamps, and lines read after a cursor came with the last save.
     let mut read = journal::read(messages, cursor, |leaf| {
         let timestamp = match leaf {
             Some(_) => saved.clone().unwrap_or_else(|| started.clone()),
@@ -39,7 +39,7 @@ pub(in crate::vibe) fn read(
     Ok(read)
 }
 
-// Vibe's provider model name, else its own alias for the model
+// Vibe's provider model name, else its own alias for the model.
 pub(super) fn prepend_model(meta: &Value, drafts: &mut Vec<Draft>) {
     let model = [
         &meta["config"]["model_name"],

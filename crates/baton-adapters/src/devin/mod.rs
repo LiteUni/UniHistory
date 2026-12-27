@@ -2,4 +2,4 @@ mod adapter;
 mod parser;
 mod writer;
 
-pub use adapter::DevinAdapter;
+pub use self::adapter::DevinAdapter;

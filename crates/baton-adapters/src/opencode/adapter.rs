@@ -1,14 +1,14 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use baton_core::{
     Adapter, Agent, Blobs, Cursor, Export, NativeRead, NativeSession, Source, Stamp, time,
 };
-use chrono::Utc;
+use rusqlite::Connection;
 use serde_json::{Deserializer, Value};
 use tempfile::Builder;
 
@@ -18,25 +18,33 @@ use crate::support::{files, program, sqlite};
 /// Sessions of [OpenCode](https://github.com/anomalyco/opencode) or of its fork [Kilo Code](https://github.com/Kilo-Org/kilocode), found in their SQLite database and moved through their own export and import commands, so `opencode` or `kilo` has to be on `PATH`.
 ///
 /// OpenCode 2 replaced those commands and their format, so the adapter asks OpenCode for its version once and picks the matching ones; Kilo follows OpenCode 1.
+#[derive(Debug)]
 pub struct OpencodeAdapter {
     agent: Agent,
     data: PathBuf,
     version: OnceLock<String>,
+    version_lock: Mutex<()>,
     database_lock: Mutex<()>,
 }
 
 impl OpencodeAdapter {
     /// An adapter for `agent`, either [`Agent::Opencode`] or [`Agent::Kilo`], whose data directory `data` holds `opencode.db` or `kilo.db`.
-    pub fn new(agent: Agent, data: PathBuf) -> OpencodeAdapter {
-        OpencodeAdapter {
+    #[must_use]
+    pub const fn new(agent: Agent, data: PathBuf) -> Self {
+        Self {
             agent,
             data,
             version: OnceLock::new(),
+            version_lock: Mutex::new(()),
             database_lock: Mutex::new(()),
         }
     }
 
     /// The data directory: `$XDG_DATA_HOME/opencode`, or else `~/.local/share/opencode`, and `kilo` instead of `opencode` for Kilo.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `XDG_DATA_HOME` is unset or empty and the home directory cannot be located.
     pub fn default_data(agent: Agent) -> Result<PathBuf> {
         Ok(files::xdg_data_home()?.join(agent.name()))
     }
@@ -45,7 +53,7 @@ impl OpencodeAdapter {
         data.join(format!("{}.db", self.agent.name()))
     }
 
-    // OpenCode 2 prints `opencode v2.2.5`, while OpenCode 1 and Kilo print the bare version
+    // OpenCode 2 prints `opencode v2.2.5`, while OpenCode 1 and Kilo print the bare version.
     fn is_v2(&self) -> Result<bool> {
         if self.agent == Agent::Kilo {
             return Ok(false);
@@ -66,18 +74,25 @@ impl OpencodeAdapter {
         if let Some(version) = self.version.get() {
             return Ok(version);
         }
+        let _guard = self
+            .version_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(version) = self.version.get() {
+            return Ok(version);
+        }
         let output = String::from_utf8(self.run(&["--version"], None, None)?)?;
         Ok(self.version.get_or_init(|| output.trim().to_owned()))
     }
 
     fn run(&self, args: &[&str], cwd: Option<&Path>, database: Option<&Path>) -> Result<Vec<u8>> {
         let name = self.agent.name();
-        // The agent exits before a pipe drains, cutting large exports short, so stdout goes to a file
+        // The agent exits before a pipe drains, cutting large exports short, so stdout goes to a file.
         let mut stdout: File = tempfile::tempfile()?;
         let mut command = program::command(name);
         command.args(args).stdout(stdout.try_clone()?);
         if let Some(database) = database {
-            let database = std::fs::canonicalize(database)?;
+            let database = canonical_db_path(database)?;
             command
                 .env("OPENCODE_DB", &database)
                 .env("KILO_DB", &database);
@@ -103,6 +118,10 @@ impl OpencodeAdapter {
         }
         stdout.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
+        #[expect(
+            clippy::verbose_file_reads,
+            reason = "anonymous tempfile has no path for fs::read"
+        )]
         stdout.read_to_end(&mut bytes)?;
 
         Ok(bytes)
@@ -124,14 +143,8 @@ impl Source for OpencodeAdapter {
             return Ok(Vec::new());
         }
         let connection = sqlite::open_read_only(&db)?;
-        // OpenCode 2 keeps its sessions in a table of their own, next to those OpenCode 1 left behind
-        let v2: bool = connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2')",
-            [],
-            |row| row.get(0),
-        )?;
-        let table = if v2 { "session_v2" } else { "session" };
-        // Child sessions belong to subagents, whose results already live in their parent session
+        let table = session_table(&connection)?;
+        // Child sessions belong to subagents, whose results already live in their parent session.
         let mut statement = connection.prepare(&format!(
             "SELECT id, title, time_updated FROM {table} WHERE parent_id IS NULL"
         ))?;
@@ -155,7 +168,7 @@ impl Source for OpencodeAdapter {
         _cursor: Option<&Cursor>,
         blobs: &Blobs,
     ) -> Result<NativeRead> {
-        // `--standalone` keeps OpenCode 2 from starting or reconfiguring the user's background service, `--pure` keeps plugins out
+        // `--standalone` keeps OpenCode 2 from starting or reconfiguring the user's background service, `--pure` keeps plugins out.
         if self.is_v2()? {
             let output = self.run(
                 &["--standalone", "session", "export", &session.id],
@@ -178,7 +191,7 @@ impl Adapter for OpencodeAdapter {
         1
     }
 
-    fn write(&self, export: &Export, blobs: &Blobs) -> Result<NativeSession> {
+    fn write(&self, export: &Export<'_>, blobs: &Blobs) -> Result<NativeSession> {
         let id = ascending_ids::session_id(export.seed, time::unix_millis(export.created));
         let v2 = self.is_v2()?;
         let data = if v2 {
@@ -187,21 +200,24 @@ impl Adapter for OpencodeAdapter {
             writer::bundle::write(export, &id, self.version()?, blobs)?
         };
         let mut file = Builder::new().prefix("baton-").suffix(".json").tempfile()?;
-        {
-            let mut buffered = BufWriter::new(&mut file);
-            serde_json::to_writer(&mut buffered, &data)?;
-            buffered.flush()?;
-        }
+        let mut buffered = BufWriter::new(&mut file);
+        serde_json::to_writer(&mut buffered, &data)?;
+        buffered.flush()?;
+        drop(buffered);
         let file_path = file.path().to_string_lossy().into_owned();
         let args = if v2 {
             vec!["--standalone", "session", "import", &file_path]
         } else {
             vec!["--pure", "import", &file_path]
         };
-        // The agent assigns an imported session to the project of the directory it runs in
+        let db = self.database(&self.data);
+        // The agent assigns an imported session to the project of the directory it runs in.
         let output = {
-            let _database = self.database_lock.lock().unwrap();
-            String::from_utf8(self.run(&args, Some(export.cwd), None)?)?
+            let _database = self
+                .database_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            String::from_utf8(self.run(&args, Some(export.cwd), Some(&db))?)?
         };
         if !output.contains(&id) {
             bail!(
@@ -210,13 +226,17 @@ impl Adapter for OpencodeAdapter {
                 output.trim()
             );
         }
+        let connection = sqlite::open_read_only(&db)?;
+        let table = session_table(&connection)?;
+        let mtime = connection.query_row(
+            &format!("SELECT time_updated FROM {table} WHERE id = ?1"),
+            [&id],
+            |row| row.get(0),
+        )?;
         Ok(NativeSession {
             id,
-            path: self.database(&self.data),
-            stamp: Stamp {
-                size: 0,
-                mtime: Utc::now().timestamp_millis(),
-            },
+            path: db,
+            stamp: Stamp { size: 0, mtime },
             title: None,
         })
     }
@@ -224,7 +244,7 @@ impl Adapter for OpencodeAdapter {
     fn remove(&self, session: &NativeSession) -> Result<()> {
         let v2 = self.is_v2()?;
         let connection = sqlite::open_read_only(&session.path)?;
-        let table = if v2 { "session_v2" } else { "session" };
+        let table = session_table(&connection)?;
         let has_children: bool = connection.query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE parent_id = ?1)"),
             [&session.id],
@@ -238,8 +258,15 @@ impl Adapter for OpencodeAdapter {
             );
         }
         let flag = if v2 { "--standalone" } else { "--pure" };
-        let _database = self.database_lock.lock().unwrap();
-        String::from_utf8(self.run(&[flag, "session", "delete", &session.id], None, None)?)?;
+        let _database = self
+            .database_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.run(
+            &[flag, "session", "delete", &session.id],
+            None,
+            Some(&session.path),
+        )?;
         Ok(())
     }
 
@@ -250,7 +277,33 @@ impl Adapter for OpencodeAdapter {
     }
 }
 
-// Exports can be preceded by log lines, so the JSON starts at the first brace
+// OpenCode 2 keeps its sessions in a table of their own, next to those OpenCode 1 left behind.
+fn session_table(connection: &Connection) -> rusqlite::Result<&'static str> {
+    let v2: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(if v2 { "session_v2" } else { "session" })
+}
+
+// Canonicalizes an existing database path or its parent directory before the first import creates the file.
+fn canonical_db_path(database: &Path) -> Result<PathBuf> {
+    if database.exists() {
+        return Ok(fs::canonicalize(database)?);
+    }
+    if let Some(parent) = database
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        && let Some(name) = database.file_name()
+    {
+        fs::create_dir_all(parent)?;
+        return Ok(fs::canonicalize(parent)?.join(name));
+    }
+    Ok(database.to_path_buf())
+}
+
+// Exports can be preceded by log lines, so the JSON starts at the first brace.
 fn first_json(output: &[u8]) -> Result<Value> {
     let start = output
         .iter()

@@ -63,7 +63,8 @@ pub(super) fn reimport(session: &Session, cursor: Option<&Cursor>, drafts: Vec<D
             .iter()
             .rev()
             .find_map(|event| replay::model(&event.body));
-        (Some(native) != stored).then(|| (index, &path.last().unwrap().timestamp))
+        let last = path.last()?;
+        (Some(native) != stored).then_some((index, &last.timestamp))
     });
     if matched == drafts.len() && (backfill.is_none() || leaf != position.as_deref()) {
         return Step::Synced(position);
@@ -128,13 +129,16 @@ pub(super) fn backflow(
         return Step::Fork { base: None, drafts };
     };
     let drafts: Vec<Draft> = drafts.into_iter().skip(start).collect();
-    let base = if let Some(reached) = reached {
-        Some(reached.to_owned())
-    } else if ours.len() > exported {
-        exported.checked_sub(1).map(|index| ours[index].id.clone())
-    } else {
-        session.leaf().map(String::from)
-    };
+    let base = reached.map_or_else(
+        || {
+            if ours.len() > exported {
+                exported.checked_sub(1).map(|index| ours[index].id.clone())
+            } else {
+                session.leaf().map(String::from)
+            }
+        },
+        |reached| Some(reached.to_owned()),
+    );
     continuation(session, base, drafts)
 }
 
@@ -160,8 +164,8 @@ fn align(drafts: &[Draft], ours: &[&Event], exported: usize) -> Option<usize> {
 mod tests {
     use serde_json::json;
 
-    use super::*;
-    use crate::{Agent, Assistant, SessionMeta, User};
+    use super::{Step, backflow, continuation, reimport};
+    use crate::{Agent, Assistant, Body, Draft, Event, Session, SessionMeta, User};
 
     fn drafts(bodies: &[Body]) -> Vec<Draft> {
         bodies

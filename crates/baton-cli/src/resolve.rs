@@ -7,7 +7,7 @@ use baton_core::{Agent, Baton, ImportOutcome};
 
 use crate::commands::import;
 
-// Agents record their working directory as the OS reports it: with symbolic links resolved on Unix, and without the `\\?\` prefix canonical paths get on Windows
+// Agents record their working directory as the OS reports it: with symbolic links resolved on Unix, and without the `\\?\` prefix canonical paths get on Windows.
 pub(crate) fn directory(value: &str) -> io::Result<PathBuf> {
     if cfg!(windows) {
         path::absolute(value)
@@ -16,7 +16,7 @@ pub(crate) fn directory(value: &str) -> io::Result<PathBuf> {
     }
 }
 
-// A session id, a unique prefix of one, or `agent:` with a native id or a prefix matching one native session among those imported and never imported, importing a never imported one first
+// A session id, a unique prefix of one, or `agent:` with a native id or a prefix matching one native session among those imported and never imported, importing a never imported one first.
 pub(crate) fn session_id(baton: &Baton, query: &str) -> Result<String> {
     let native_reference = query
         .split_once(':')
@@ -25,13 +25,13 @@ pub(crate) fn session_id(baton: &Baton, query: &str) -> Result<String> {
         let session = baton.index.resolve(query)?;
         return session.with_context(|| format!("no session matches `{query}`"));
     };
-    // As with session ids, an exact native id wins over the longer ones it prefixes, and needs no discovery
+    // As with session ids, an exact native id wins over the longer ones it prefixes, and needs no discovery.
     if let Some(session) = baton.index.linked_session_any_host(Some(agent), prefix)? {
         return Ok(session);
     }
     let linked = baton.index.linked_session_by_prefix(agent, prefix)?;
     match agent {
-        // Without a backup to read baton finds no RikkaHub session, so only imported ones resolve
+        // Without a backup to read baton finds no RikkaHub session, so only imported ones resolve.
         Agent::Rikkahub => linked.with_context(|| {
             format!(
                 "no imported rikkahub session matches `{prefix}`; import the backup holding it with `baton import --agent rikkahub --path <backup>`"
@@ -102,7 +102,7 @@ enum Match<T> {
     Unimported(T),
 }
 
-// The linked session or the never imported native session a prefix matches, when it matches only one of them
+// The linked session or the never imported native session a prefix matches, when it matches only one of them.
 fn unique<T>(
     agent: Agent,
     prefix: &str,
@@ -111,7 +111,7 @@ fn unique<T>(
 ) -> Result<Match<T>> {
     match (linked, unimported.len()) {
         (Some(session), 0) => Ok(Match::Linked(session)),
-        (None, 1) => Ok(Match::Unimported(unimported.remove(0))),
+        (None, 1) => Ok(Match::Unimported(unimported.pop().expect("len is 1"))),
         (linked, count) => bail!(
             "{} {agent} sessions match `{prefix}`",
             count + usize::from(linked.is_some())

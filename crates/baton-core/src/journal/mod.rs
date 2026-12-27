@@ -6,5 +6,5 @@ mod parser;
 mod reader;
 mod tree;
 
-pub use parser::{Line, Node, Parser};
-pub use reader::{JsonLine, is_compressed, lines, read};
+pub use self::parser::{Line, Node, Parser};
+pub use self::reader::{JsonLine, is_compressed, lines, read};
