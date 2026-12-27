@@ -1,7 +1,7 @@
 //! Project identity and local working directory resolution.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::{env, fs};
@@ -201,10 +201,20 @@ fn map_path(cwd: &Path) -> Option<PathBuf> {
     .filter(|path| path.exists())
 }
 
+pub(crate) fn is_safe_relative_path(path: &str) -> bool {
+    !path.contains('\\')
+        && !path.contains('\0')
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
 /// Resolves a recorded project and directory to a directory on this machine.
 #[must_use]
 pub fn resolve(project: Option<&Project>, cwd: Option<&str>) -> Option<PathBuf> {
-    if let Some(project) = project {
+    if let Some(project) = project
+        && is_safe_relative_path(&project.path)
+    {
         let remote_matches = checkouts().iter().filter(|(_, candidate)| {
             matches!((&project.remote, &candidate.remote), (Some(a), Some(b)) if a == b)
         });
@@ -248,13 +258,53 @@ pub(crate) fn matches(
         .is_some_and(|mapped| mapped == cwd)
 }
 
+pub(crate) fn matches_subtree(
+    cwd: &Path,
+    identity: Option<&Project>,
+    recorded: Option<&str>,
+    project: Option<&Project>,
+) -> bool {
+    if recorded.is_some_and(|recorded| Path::new(recorded).starts_with(cwd)) {
+        return true;
+    }
+    if let (Some(identity), Some(project)) = (identity, project)
+        && same_repository(identity, project)
+        && (identity.path.is_empty()
+            || project
+                .path
+                .strip_prefix(&identity.path)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+    {
+        return true;
+    }
+    recorded
+        .and_then(|recorded| map_path(Path::new(recorded)))
+        .is_some_and(|mapped| mapped.starts_with(cwd))
+}
+
+pub(crate) fn preferred_session_cwd(
+    moved_from: Option<&str>,
+    project: Option<&Project>,
+    cwd: Option<&str>,
+) -> Option<PathBuf> {
+    if moved_from.is_some()
+        && let Some(dir) = cwd
+        && Path::new(dir).is_dir()
+    {
+        return Some(PathBuf::from(dir));
+    }
+    resolve(project, cwd)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::{env, fs};
 
-    use super::{identify, normalize_remote, resolve};
+    use super::{
+        Project, identify, is_safe_relative_path, matches_subtree, normalize_remote, resolve,
+    };
 
     fn isolate_git(command: &mut Command, global_config: &Path) {
         command
@@ -412,5 +462,60 @@ mod tests {
                 Some("github.com/mzwnet/baton")
             );
         }
+    }
+
+    #[test]
+    fn subtree_matching() {
+        let project = |path: &str| Project {
+            remote: Some("example.com/team/repo".into()),
+            root: None,
+            path: path.into(),
+        };
+        let root_id = project("");
+        let sub_id = project("sub");
+        let sub_child = project("sub/nested");
+        let sibling_prefix = project("sub2");
+        assert!(matches_subtree(
+            Path::new("/repo"),
+            Some(&root_id),
+            Some("/repo/sub"),
+            Some(&sub_child)
+        ));
+        assert!(!matches_subtree(
+            Path::new("/repo"),
+            None,
+            Some("/repo-other"),
+            None
+        ));
+        assert!(matches_subtree(
+            Path::new("/other/sub"),
+            Some(&sub_id),
+            Some("/elsewhere"),
+            Some(&sub_child)
+        ));
+        assert!(!matches_subtree(
+            Path::new("/other/sub"),
+            Some(&sub_id),
+            Some("/elsewhere"),
+            Some(&sibling_prefix)
+        ));
+        assert!(matches_subtree(
+            Path::new("/other"),
+            Some(&root_id),
+            Some("/elsewhere"),
+            Some(&sibling_prefix)
+        ));
+    }
+
+    #[test]
+    fn safe_relative_paths_reject_escape_attempts() {
+        assert!(is_safe_relative_path(""));
+        assert!(is_safe_relative_path("sub/nested"));
+        assert!(!is_safe_relative_path("/abs"));
+        assert!(!is_safe_relative_path("../escape"));
+        assert!(!is_safe_relative_path("sub/../escape"));
+        assert!(!is_safe_relative_path("./sub"));
+        assert!(!is_safe_relative_path("sub\\escape"));
+        assert!(!is_safe_relative_path("sub\0bad"));
     }
 }

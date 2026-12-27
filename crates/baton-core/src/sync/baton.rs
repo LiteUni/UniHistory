@@ -59,6 +59,25 @@ impl Baton {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn open_at(data: &Path, cache: &Path, host: &str) -> Result<Self> {
+        fs::create_dir_all(data)?;
+        fs::create_dir_all(cache)?;
+        let data = fs::canonicalize(data)?;
+        let data_lock = lock_file(&data.join(".lock.tmp"))?;
+        let cache_lock = lock_file(&cache.join("lock"))?;
+        let store = Store::new(data.clone(), host.to_owned());
+        let mut index = Index::open(cache, &data, store.host())?;
+        index.refresh(&store)?;
+        let cursors = Cursors::open(cache, &data)?;
+        Ok(Self {
+            store,
+            index,
+            cursors,
+            _locks: [data_lock, cache_lock],
+        })
+    }
+
     /// Upgrades a data directory written in an older format in place, finishes an interrupted run when run again, and lets the next [`Baton::open`] rebuild the index.
     ///
     /// # Errors

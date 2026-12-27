@@ -44,7 +44,7 @@ pub use self::openhands::OpenhandsAdapter;
 pub use self::paseo::{Paseo, PaseoAgent, PaseoAgents};
 pub use self::pi::PiAdapter;
 pub use self::qwen::QwenAdapter;
-pub use self::registry::{adapter, source};
+pub use self::registry::{adapter, memory_dir, source};
 pub use self::rikkahub::RikkahubAdapter;
 pub use self::vibe::VibeAdapter;
 pub use self::zcode::ZcodeAdapter;

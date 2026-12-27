@@ -15,6 +15,7 @@ pub(crate) struct Tally {
     forked: usize,
     unchanged: usize,
     failed: usize,
+    quiet: bool,
 }
 
 impl Tally {
@@ -26,12 +27,46 @@ impl Tally {
 
 // One unreadable session or agent store is reported and skipped, so it cannot block the others, and fails the import once the rest is done.
 pub(crate) fn run(baton: &mut Baton, agent: Option<Agent>, path: Option<&Path>) -> Result<()> {
+    let tally = import_agents(baton, agent, path, false)?;
+    finish(baton, &tally)?;
+    match tally.failed {
+        0 => Ok(()),
+        failed if agent.is_none() && path.is_some() => bail!(
+            "imports failed: {failed}; without --agent every agent reads the --path, so pass --agent when it belongs to one"
+        ),
+        failed => bail!("imports failed: {failed}"),
+    }
+}
+
+/// Imports every agent without writing summary output to stdout, refreshing the index afterwards.
+pub(crate) fn import_quiet(baton: &mut Baton) -> Result<()> {
+    let tally = import_agents(baton, None, None, true)?;
+    if tally.created + tally.updated + tally.forked > 0 {
+        baton.refresh()?;
+    }
+    baton.backfill_projects()?;
+    baton.refresh()?;
+    if tally.failed > 0 {
+        bail!("imports failed: {}", tally.failed);
+    }
+    Ok(())
+}
+
+fn import_agents(
+    baton: &mut Baton,
+    agent: Option<Agent>,
+    path: Option<&Path>,
+    quiet: bool,
+) -> Result<Tally> {
     // Several agents find nothing at a path that does not exist, which would hide a mistyped one.
     if let Some(path) = path {
         fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
     }
     let agents = agent.map_or_else(|| Agent::ALL.to_vec(), |agent| vec![agent]);
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        quiet,
+        ..Tally::default()
+    };
     for agent in agents {
         let imported = if agent == Agent::Paseo {
             import_paseo(baton, path, &mut tally)
@@ -42,14 +77,7 @@ pub(crate) fn run(baton: &mut Baton, agent: Option<Agent>, path: Option<&Path>) 
             tally.fail(agent, &error);
         }
     }
-    finish(baton, &tally)?;
-    match tally.failed {
-        0 => Ok(()),
-        failed if agent.is_none() && path.is_some() => bail!(
-            "imports failed: {failed}; without --agent every agent reads the --path, so pass --agent when it belongs to one"
-        ),
-        failed => bail!("imports failed: {failed}"),
-    }
+    Ok(tally)
 }
 
 fn import_store(baton: &Baton, agent: Agent, path: Option<&Path>, tally: &mut Tally) -> Result<()> {
@@ -71,11 +99,15 @@ pub(crate) fn import_sessions(
         match outcome {
             Ok(ImportOutcome::Created { session }) => {
                 tally.created += 1;
-                println!("new     {session}  {reference}");
+                if !tally.quiet {
+                    println!("new     {session}  {reference}");
+                }
             }
             Ok(ImportOutcome::Appended { session, events }) => {
                 tally.updated += 1;
-                println!("update  {session}  +{events}  {reference}");
+                if !tally.quiet {
+                    println!("update  {session}  +{events}  {reference}");
+                }
             }
             Ok(ImportOutcome::Forked {
                 session,
@@ -83,7 +115,9 @@ pub(crate) fn import_sessions(
                 events,
             }) => {
                 tally.forked += 1;
-                println!("fork    {session}  from {from}  +{events}  {reference}");
+                if !tally.quiet {
+                    println!("fork    {session}  from {from}  +{events}  {reference}");
+                }
             }
             Ok(ImportOutcome::Unchanged) => tally.unchanged += 1,
             Err(error) => tally.fail(reference, &error),
@@ -142,6 +176,9 @@ pub(crate) fn import_registrations(
     registrations: &[PaseoAgent],
     tally: &mut Tally,
 ) -> Result<()> {
+    if registrations.is_empty() {
+        return Ok(());
+    }
     baton.refresh()?;
     let mut providers = HashMap::new();
     for registration in registrations {

@@ -5,11 +5,11 @@ use anyhow::{Context, Result, bail};
 use uuid::Uuid;
 
 use crate::model::Record;
-use crate::project::resolve;
 use crate::sync::Baton;
 use crate::sync::import::Incoming;
 use crate::{
-    Adapter, Agent, Cursor, Direction, Event, Export, Link, NativeSession, Session, replay,
+    Adapter, Agent, Body, Cursor, Direction, Event, Export, Link, NativeSession, Session, User,
+    project, replay,
 };
 
 /// A native session written by [`Baton::export`].
@@ -25,6 +25,16 @@ pub(super) struct PendingExport {
     pub(super) exported: Exported,
     record: Option<Record>,
     pub(super) cursor: Cursor,
+}
+
+pub(super) fn relocation_note(moved_from: Option<&str>, cwd: &Path) -> Option<String> {
+    let from = moved_from?;
+    (Path::new(from) != cwd).then(|| {
+        format!(
+            "Note from baton: the project directory moved from {from} to {}. Paths in the conversation above still point to the old location.",
+            cwd.display()
+        )
+    })
 }
 
 impl Baton {
@@ -44,7 +54,11 @@ impl Baton {
         let session = self.store.load(session_id)?;
         let cwd = match cwd {
             Some(cwd) => cwd.to_path_buf(),
-            None => match resolve(session.meta.project.as_ref(), session.meta.cwd.as_deref()) {
+            None => match project::preferred_session_cwd(
+                session.meta.moved_from.as_deref(),
+                session.meta.project.as_ref(),
+                session.meta.cwd.as_deref(),
+            ) {
                 Some(cwd) => cwd,
                 None => env::current_dir()?,
             },
@@ -71,11 +85,32 @@ impl Baton {
         path: &[&Event],
         seed: Option<Uuid>,
     ) -> Result<PendingExport> {
-        let events = replay::events(path);
+        let mut events = replay::events(path);
         if events.is_empty() {
             bail!("session {} has nothing to replay", session.meta.id);
         }
-        let models = replay::Models::new(path);
+        let exported_events = events.len();
+        // Every export tells the agent of a move; the note is never stored, and reading the native session back skips it.
+        let note = relocation_note(session.meta.moved_from.as_deref(), &cwd);
+        let note_after = note.as_ref().map(|_| exported_events);
+        let authored = note.clone().map(|text| {
+            let body = Body::User(User {
+                text,
+                images: Vec::new(),
+            });
+            Event::authored(events.last().map(|event| event.id.clone()), body)
+        });
+        let mut model_path = Vec::new();
+        if let Some(authored) = &authored {
+            model_path.extend_from_slice(path);
+            model_path.push(authored);
+            events.push(authored);
+        }
+        let models = if model_path.is_empty() {
+            replay::Models::new(path)
+        } else {
+            replay::Models::new(&model_path)
+        };
         let export = Export {
             title: session.meta.title.as_deref(),
             cwd: &cwd,
@@ -107,12 +142,14 @@ impl Baton {
             native_id: native.id.clone(),
             provider: None,
             path: native.path.to_string_lossy().into_owned(),
-            exported_events: events.len(),
+            exported_events,
             exported_leaf: leaf.map(str::to_owned),
             exported_digest: Some(exported_digest),
             writer_version: adapter.writer_version(),
             continued: false,
             removed: false,
+            note,
+            note_after,
             direction: Direction::Export,
         };
         let incoming = Incoming {

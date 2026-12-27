@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Agent, Body, hash};
+use crate::{Agent, Body, hash, time};
 
 const FORMAT_VERSION: u32 = 1;
 
@@ -20,8 +20,9 @@ pub struct Event {
     /// When the event happened, as an RFC 3339 timestamp in UTC.
     #[serde(rename = "ts")]
     pub timestamp: String,
-    /// Where the event was imported from.
-    pub origin: Origin,
+    /// Where the event was imported from, or `None` for an event baton wrote itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     /// What the event says.
     #[serde(flatten)]
     pub body: Body,
@@ -57,6 +58,24 @@ impl Event {
         hash::canonical_sha256(b"", &value)
     }
 
+    // An event baton writes itself, such as a note that the project of a session moved.
+    pub(crate) fn authored(parent: Option<String>, body: Body) -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            id: Self::id_for(parent.as_deref(), &body),
+            parent,
+            timestamp: time::now(),
+            origin: None,
+            body,
+        }
+    }
+
+    // Whether the version and id still match the body and parent, which tampering or corruption breaks.
+    pub(crate) fn is_intact(&self) -> bool {
+        self.version == FORMAT_VERSION
+            && self.id == Self::id_for(self.parent.as_deref(), &self.body)
+    }
+
     /// Turns drafts into a chain of events following `parent`, each event the parent of the next.
     ///
     /// ```
@@ -84,11 +103,11 @@ impl Event {
                 parent: parent.replace(id.clone()),
                 id,
                 timestamp: draft.timestamp,
-                origin: Origin {
+                origin: Some(Origin {
                     agent,
                     native_id: native_id.to_owned(),
                     native_entry_id: draft.native_entry_id,
-                },
+                }),
                 body: draft.body,
             });
         }
@@ -148,5 +167,39 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_str::<Event>(&line).unwrap(), *event);
+    }
+
+    #[test]
+    fn tampered_body_or_version_fails_integrity_check() {
+        let mut event = Event::chain([user("hi")], None, Agent::Pi, "n").remove(0);
+        let line = serde_json::to_string(&event).unwrap();
+        assert!(serde_json::from_str::<Event>(&line).unwrap().is_intact());
+
+        let authored = Event::authored(
+            Some(event.id.clone()),
+            Body::User(User {
+                text: "note".into(),
+                images: vec![],
+            }),
+        );
+        assert!(authored.origin.is_none());
+        assert!(authored.is_intact());
+        let authored_line = serde_json::to_string(&authored).unwrap();
+        assert!(!authored_line.contains("\"origin\""));
+        assert!(
+            serde_json::from_str::<Event>(&authored_line)
+                .unwrap()
+                .is_intact()
+        );
+
+        let mut tampered_body = event.clone();
+        tampered_body.body = Body::User(User {
+            text: "bye".into(),
+            images: vec![],
+        });
+        assert!(!tampered_body.is_intact());
+
+        event.version += 1;
+        assert!(!event.is_intact());
     }
 }

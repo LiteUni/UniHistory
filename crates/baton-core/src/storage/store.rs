@@ -44,8 +44,14 @@ impl Store {
         Ok(Session::new(meta, events))
     }
 
-    pub(crate) fn blobs(&self) -> Blobs {
+    /// The images the events refer to.
+    #[must_use]
+    pub fn blobs(&self) -> Blobs {
         Blobs::new(self.root.join("blobs"))
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> Result<bool> {
+        Ok(!self.files(id, "records")?.is_empty())
     }
 
     pub(crate) fn session_files(&self) -> Result<Vec<SessionFiles>> {
@@ -120,7 +126,12 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn record_meta(&self, id: &str) -> Result<SessionMeta> {
+    /// Loads only the metadata assembled from a session's records, without reading its event segments.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading or parsing the session's records fails.
+    pub fn record_meta(&self, id: &str) -> Result<SessionMeta> {
         Ok(metadata(id, &self.records(id)?, &[]))
     }
 
@@ -196,7 +207,9 @@ impl Store {
             &Record {
                 title: meta.title.clone(),
                 cwd: meta.cwd.clone(),
+                moved_from: meta.moved_from.clone(),
                 project: meta.project.clone(),
+                replace_location: false,
                 created: created.map(str::to_owned),
                 parent: meta.parent.clone(),
                 link: links.next().cloned(),
@@ -269,6 +282,7 @@ fn metadata(id: &str, records: &[(String, Record)], events: &[Event]) -> Session
         id: id.to_owned(),
         title: None,
         cwd: None,
+        moved_from: None,
         project: None,
         created: events
             .iter()
@@ -290,11 +304,21 @@ fn metadata(id: &str, records: &[(String, Record)], events: &[Event]) -> Session
         if record.title.is_some() {
             meta.title.clone_from(&record.title);
         }
-        if record.cwd.is_some() {
+        if record.replace_location {
             meta.cwd.clone_from(&record.cwd);
-        }
-        if record.project.is_some() {
+            meta.moved_from.clone_from(&record.moved_from);
             meta.project.clone_from(&record.project);
+        } else {
+            if record.cwd.is_some() {
+                meta.cwd.clone_from(&record.cwd);
+                // Updating cwd without moved_from clears a stale relocation note.
+                meta.moved_from.clone_from(&record.moved_from);
+            } else if record.moved_from.is_some() {
+                meta.moved_from.clone_from(&record.moved_from);
+            }
+            if record.project.is_some() {
+                meta.project.clone_from(&record.project);
+            }
         }
         if let Some(created) = &record.created {
             meta.created.clone_from(created);

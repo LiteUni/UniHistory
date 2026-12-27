@@ -24,6 +24,9 @@ pub struct SessionMeta {
     /// The native sessions that are kept in sync with this one.
     #[serde(default)]
     pub links: Vec<Link>,
+    /// The directory the session history refers to when its workspace was restored elsewhere, which every export tells the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
 }
 
 /// Where a session forked off another one.
@@ -69,6 +72,12 @@ pub struct Link {
     /// Whether the native session has been removed.
     #[serde(default)]
     pub removed: bool,
+    /// The note an export added after the replayed events, which reading the native session back skips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Number of replayable events preceding [`Link::note`] when it was inserted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_after: Option<usize>,
 }
 
 /// A provider's native session referenced by a registry link.
@@ -103,7 +112,11 @@ pub(crate) struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace_location: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

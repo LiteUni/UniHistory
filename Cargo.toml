@@ -24,6 +24,7 @@ anyhow = "1"
 base16ct = { version = "1", default-features = false, features = ["alloc"] }
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 baton-adapters = { path = "crates/baton-adapters" }
+baton-bundle = { path = "crates/baton-bundle" }
 baton-core = { path = "crates/baton-core" }
 clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 directories = "6"
@@ -35,6 +36,7 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 sha2 = { version = "0.11", default-features = false }
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
 uuid = { version = "1", default-features = false, features = ["std", "v4", "v5", "v7"] }

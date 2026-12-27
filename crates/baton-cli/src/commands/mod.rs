@@ -3,5 +3,7 @@ pub(crate) mod import;
 pub(crate) mod list;
 pub(crate) mod materialize;
 pub(crate) mod migrate;
+pub(crate) mod pack;
 pub(crate) mod resume;
 pub(crate) mod show;
+pub(crate) mod unpack;

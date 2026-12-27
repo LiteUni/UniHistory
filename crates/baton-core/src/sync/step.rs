@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::{Body, Cursor, Draft, Event, Session, replay};
 
 // What to do with the drafts of a native read
@@ -32,10 +34,24 @@ pub(super) fn continuation(session: &Session, base: Option<String>, drafts: Vec<
 
 // The session was imported from this native session, so their events share ids, apart from thinking and meta events only one side has
 pub(super) fn reimport(session: &Session, cursor: Option<&Cursor>, drafts: Vec<Draft>) -> Step {
+    let mut non_replayable_children: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    for event in session.events() {
+        if !event.body.replayable() {
+            non_replayable_children
+                .entry(event.parent.as_deref())
+                .or_default()
+                .push(event.id.as_str());
+        }
+    }
     let mut position = None;
     let mut matched = 0;
     for (index, draft) in drafts.iter().enumerate() {
-        match matching(session, position.as_deref(), &draft.body) {
+        match matching(
+            session,
+            &non_replayable_children,
+            position.as_deref(),
+            &draft.body,
+        ) {
             Some(id) => {
                 position = Some(id);
                 matched = index + 1;
@@ -92,24 +108,47 @@ pub(super) fn reimport(session: &Session, cursor: Option<&Cursor>, drafts: Vec<D
     }
 }
 
-// The stored event with `body` that continues `position`, possibly past stored thinking and meta events
-fn matching(session: &Session, position: Option<&str>, body: &Body) -> Option<String> {
-    let id = Event::id_for(position, body);
-    if session.contains(&id) {
-        return Some(id);
+// The stored event with `body` that continues `position`, possibly past stored thinking and meta events.
+fn matching(
+    session: &Session,
+    non_replayable_children: &HashMap<Option<&str>, Vec<&str>>,
+    position: Option<&str>,
+    body: &Body,
+) -> Option<String> {
+    let mut stack = vec![position];
+    let mut visited = HashSet::new();
+    while let Some(current) = stack.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        let id = Event::id_for(current, body);
+        if session.contains(&id) {
+            return Some(id);
+        }
+        if let Some(children) = non_replayable_children.get(&current) {
+            stack.extend(children.iter().rev().copied().map(Some));
+        }
     }
-    session
-        .children(position)
-        .filter(|child| !child.body.replayable())
-        .find_map(|child| matching(session, Some(&child.id), body))
+    None
 }
 
-// Whether `leaf` follows `position` past stored thinking and meta events only
+// Whether `leaf` follows `position` past stored thinking and meta events only.
 fn trails(session: &Session, leaf: &str, position: Option<&str>) -> bool {
-    session
-        .children(position)
-        .filter(|child| !child.body.replayable())
-        .any(|child| child.id == leaf || trails(session, leaf, Some(&child.id)))
+    let mut current = session.event(leaf);
+    let mut visited = HashSet::new();
+    while let Some(event) = current {
+        if !visited.insert(event.id.as_str()) || event.body.replayable() {
+            return false;
+        }
+        if event.parent.as_deref() == position {
+            return true;
+        }
+        current = event
+            .parent
+            .as_deref()
+            .and_then(|parent| session.event(parent));
+    }
+    false
 }
 
 // The native session was exported from here, so its prefix only matches after replay normalization
@@ -117,11 +156,13 @@ pub(super) fn backflow(
     session: &Session,
     exported: usize,
     reached: Option<&str>,
+    note: Option<&str>,
+    note_after: Option<usize>,
     drafts: Vec<Draft>,
 ) -> Step {
     let path = reached.map_or_else(|| session.path(), |event| session.path_to(event));
     let ours = replay::events(&path);
-    let Some(start) = align(&drafts, &ours, exported) else {
+    let Some(start) = align(&drafts, &ours, exported, note, note_after) else {
         // An emptied native session has nothing left to copy
         if drafts.is_empty() {
             return Step::Synced(None);
@@ -142,22 +183,55 @@ pub(super) fn backflow(
     continuation(session, base, drafts)
 }
 
-// Index just past the native drafts that replay the first `exported` events, when they still match
-fn align(drafts: &[Draft], ours: &[&Event], exported: usize) -> Option<usize> {
+fn is_note(draft: &Draft, note: Option<&str>) -> bool {
+    matches!((&draft.body, note), (Body::User(user), Some(note)) if user.text == note)
+}
+
+// Index just past the native drafts that replay the first `exported` events (excluding the relocation note at `note_after`).
+fn align(
+    drafts: &[Draft],
+    ours: &[&Event],
+    exported: usize,
+    note: Option<&str>,
+    note_after: Option<usize>,
+) -> Option<usize> {
+    if ours.len() < exported {
+        return None;
+    }
     let start = drafts
         .iter()
         .rposition(|draft| draft.body.is_reset())
         .map_or(0, |index| index + 1);
-    let theirs: Vec<usize> = (start..drafts.len())
-        .filter(|&index| drafts[index].body.replayable())
-        .take(exported)
-        .collect();
-    if theirs.len() < exported || ours.len() < exported {
+    let mut theirs = Vec::with_capacity(exported);
+    let mut skipped_note = false;
+    for (index, draft) in drafts.iter().enumerate().skip(start) {
+        if theirs.len() == exported {
+            break;
+        }
+        if !skipped_note && note_after == Some(theirs.len()) && is_note(draft, note) {
+            skipped_note = true;
+            continue;
+        }
+        if draft.body.replayable() {
+            theirs.push(index);
+        }
+    }
+    if theirs.len() < exported {
         return None;
     }
     let matches = replay::digest(theirs.iter().map(|&index| &drafts[index].body))
         == replay::digest(ours[..exported].iter().map(|event| &event.body));
-    matches.then(|| theirs.last().map_or(start, |&last| last + 1))
+    if !matches {
+        return None;
+    }
+    let mut next = theirs.last().map_or(start, |&last| last + 1);
+    if !skipped_note
+        && note_after == Some(exported)
+        && drafts.get(next).is_some_and(|draft| is_note(draft, note))
+    {
+        next += 1;
+    }
+    Some(next)
 }
 
 #[cfg(test)]
@@ -210,6 +284,7 @@ mod tests {
             updated: String::new(),
             parent: None,
             links: vec![],
+            moved_from: None,
         };
         (Session::new(meta, events), ids)
     }
@@ -323,10 +398,85 @@ mod tests {
         let (session, ids) = stored(&[user("u"), assistant("a"), model()]);
         let read = drafts(&[user("u"), assistant("a"), user("u2")]);
         assert_eq!(
-            backflow(&session, 2, Some(ids[1].as_str()), read),
+            backflow(&session, 2, Some(ids[1].as_str()), None, None, read),
             Step::Append {
                 base: Some(ids[2].clone()),
                 drafts: drafts(&[user("u2")]),
+            }
+        );
+    }
+
+    #[test]
+    fn a_backflow_skips_the_relocation_note_with_or_without_followup() {
+        let (session, ids) = stored(&[user("u"), assistant("a")]);
+        let note = "Note from baton: moved.";
+
+        let note_only = drafts(&[user("u"), assistant("a"), user(note)]);
+        assert_eq!(
+            backflow(
+                &session,
+                2,
+                Some(ids[1].as_str()),
+                Some(note),
+                Some(2),
+                note_only
+            ),
+            Step::Synced(Some(ids[1].clone()))
+        );
+
+        let with_followup = drafts(&[user("u"), assistant("a"), user(note), user("u2")]);
+        assert_eq!(
+            backflow(
+                &session,
+                2,
+                Some(ids[1].as_str()),
+                Some(note),
+                Some(2),
+                with_followup
+            ),
+            Step::Append {
+                base: Some(ids[1].clone()),
+                drafts: drafts(&[user("u2")]),
+            }
+        );
+
+        // Second full backflow after exported_events grew past the original note position.
+        let (continued, continued_ids) = stored(&[user("u"), assistant("a"), user("u2")]);
+        let second_full_read = drafts(&[
+            user("u"),
+            assistant("a"),
+            user(note),
+            user("u2"),
+            user("u3"),
+        ]);
+        assert_eq!(
+            backflow(
+                &continued,
+                3,
+                Some(continued_ids[2].as_str()),
+                Some(note),
+                Some(2),
+                second_full_read
+            ),
+            Step::Append {
+                base: Some(continued_ids[2].clone()),
+                drafts: drafts(&[user("u3")]),
+            }
+        );
+
+        let different_user = drafts(&[user("u"), assistant("a"), user("real followup")]);
+        assert_eq!(
+            backflow(
+                &session,
+                2,
+                Some(ids[1].as_str()),
+                Some(note),
+                Some(2),
+                different_user
+            ),
+            Step::Append {
+                base: Some(ids[1].clone()),
+                drafts: drafts(&[user("real followup")]),
             }
         );
     }

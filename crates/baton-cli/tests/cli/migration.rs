@@ -249,11 +249,12 @@ fn assert_event_ids_recomputed(home: &Home, sessions: &[&str]) {
                 .filter(|line| !line.is_empty())
             {
                 let event: Event = serde_json::from_slice(line).unwrap();
+                let origin = event.origin.as_ref().unwrap();
                 let expected = Event::chain(
                     [draft(1, "entry", event.body.clone())],
                     event.parent.clone(),
-                    event.origin.agent,
-                    &event.origin.native_id,
+                    origin.agent,
+                    &origin.native_id,
                 );
                 assert_eq!(event.id, expected[0].id);
             }
@@ -314,7 +315,7 @@ fn migration_repairs_corrupted_ids_and_merges_the_fork() {
     .unwrap();
     let mut corrupted = events;
     for event in &mut corrupted {
-        event.origin.agent = Agent::Claude;
+        event.origin.as_mut().unwrap().agent = Agent::Claude;
         match &mut event.body {
             Body::ToolCall(call) => call.call_id = "call_X_fc_Y".into(),
             Body::ToolResult(result) => result.call_id = "call_X_fc_Y".into(),

@@ -38,6 +38,7 @@
     pkgs.cargo-pretty
     pkgs.crate2nix
     pkgs.deadnix
+    pkgs.git-lfs
     pkgs.sccache
     pkgs.statix
   ];
@@ -57,6 +58,7 @@
     rustc --version
     cargo --version
     cargo nextest --version
+    git-lfs version
     sccache --version
     which cargo-pretty
     crate2nix --version

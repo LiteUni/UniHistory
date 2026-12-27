@@ -8,10 +8,9 @@ use rayon::prelude::*;
 
 use crate::cache::{MaterializationLink, MaterializationSession};
 use crate::model::Record;
-use crate::project::resolve;
-use crate::sync::export::PendingExport;
+use crate::sync::export::{self, PendingExport};
 use crate::sync::{Baton, session_id};
-use crate::{Adapter, Direction, Link, NativeSession, Session, replay};
+use crate::{Adapter, Direction, Link, NativeSession, Project, Session, project, replay};
 
 /// The results of materializing one agent's sessions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -161,11 +160,25 @@ impl Baton {
             return Ok(pending);
         }
         let had_native = !linked.is_empty();
+        // Compute the expected note once from indexed metadata so unchanged relocated sessions stay off disk.
+        let needs_note = linked.iter().any(|(link, _)| {
+            link.removable && (indexed.moved_from.is_some() || link.note.is_some())
+        });
+        let expected_note = if needs_note {
+            let cwd = materialization_cwd_parts(
+                indexed.moved_from.as_deref(),
+                indexed.project.as_ref(),
+                indexed.cwd.as_deref(),
+            )?;
+            export::relocation_note(indexed.moved_from.as_deref(), &cwd)
+        } else {
+            None
+        };
         let mut current_links = Vec::new();
         let mut obsolete = Vec::new();
         for (link, native) in linked {
-            // An untouched export of an older writer is written again, like one of an older leaf.
-            let outdated = link.removable && link.writer_version < writer_version;
+            let note_changed = needs_note && link.removable && link.note != expected_note;
+            let outdated = link.removable && (link.writer_version < writer_version || note_changed);
             let current = !outdated
                 && self
                     .cursors
@@ -205,14 +218,18 @@ impl Baton {
         if !up_to_date {
             let path = session.path();
             let leaf = path.last().map(|event| event.id.as_str());
-            let seed = session_id::exported(id, self.store.host(), agent, leaf, writer_version);
-            pending.export = Some(self.prepare_export(
-                &session,
-                adapter,
-                materialization_cwd(&session)?,
-                &path,
-                Some(seed),
-            )?);
+            let cwd = materialization_cwd(&session)?;
+            let note = export::relocation_note(session.meta.moved_from.as_deref(), &cwd);
+            let seed = session_id::exported(
+                id,
+                self.store.host(),
+                agent,
+                leaf,
+                writer_version,
+                note.as_deref(),
+            );
+            pending.export =
+                Some(self.prepare_export(&session, adapter, cwd, &path, Some(seed))?);
             if had_native {
                 pending.result.refreshed += 1;
             } else {
@@ -296,8 +313,20 @@ impl Baton {
 ///
 /// Returns an error if the session has no recorded directory and the home directory cannot be found.
 pub fn materialization_cwd(session: &Session) -> Result<PathBuf> {
-    resolve(session.meta.project.as_ref(), session.meta.cwd.as_deref())
-        .or_else(|| session.meta.cwd.as_ref().map(PathBuf::from))
+    materialization_cwd_parts(
+        session.meta.moved_from.as_deref(),
+        session.meta.project.as_ref(),
+        session.meta.cwd.as_deref(),
+    )
+}
+
+fn materialization_cwd_parts(
+    moved_from: Option<&str>,
+    project: Option<&Project>,
+    cwd: Option<&str>,
+) -> Result<PathBuf> {
+    project::preferred_session_cwd(moved_from, project, cwd)
+        .or_else(|| cwd.map(PathBuf::from))
         .or_else(|| BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()))
         .context("finding the home directory")
 }

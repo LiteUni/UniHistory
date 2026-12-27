@@ -144,6 +144,11 @@ pub trait Source: Send + Sync {
         cursor: Option<&Cursor>,
         blobs: &Blobs,
     ) -> Result<NativeRead>;
+
+    /// Where the agent keeps what it remembers about the project in `cwd`, when that lies outside the project.
+    fn memory_dir(&self, _cwd: &Path) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Reads and writes the sessions of one agent.

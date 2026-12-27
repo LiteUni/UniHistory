@@ -57,6 +57,15 @@ impl Home {
         args: &[&str],
         variables: &[(&str, &std::ffi::OsStr)],
     ) -> Output {
+        self.baton_output_in(&self.project(), args, variables)
+    }
+
+    pub(crate) fn baton_output_in(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        variables: &[(&str, &std::ffi::OsStr)],
+    ) -> Output {
         let inherited = std::env::var_os("PATH").unwrap();
         let path = std::env::join_paths(
             std::iter::once(self.path("bin")).chain(std::env::split_paths(&inherited)),
@@ -65,7 +74,7 @@ impl Home {
         let mut command = Command::new(env!("CARGO_BIN_EXE_baton"));
         command
             .args(args)
-            .current_dir(self.project())
+            .current_dir(cwd)
             .env_clear()
             .env("PATH", path)
             .env("HOME", self.dir.path())

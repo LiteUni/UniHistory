@@ -9,16 +9,18 @@ use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::cache::database;
-use crate::project::{identify, matches};
+use crate::project::{identify, matches, matches_subtree};
 use crate::storage::record_order;
 use crate::{Agent, Direction, Link, Project, SessionMeta, Store};
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     title TEXT,
     cwd TEXT,
+    moved_from TEXT,
+    parent_session TEXT,
     project_remote TEXT,
     project_root TEXT,
     project_path TEXT,
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS links (
     removed INTEGER NOT NULL,
     removable INTEGER NOT NULL,
     writer_version INTEGER NOT NULL,
+    note TEXT,
     PRIMARY KEY (session, name)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS links_lookup ON links (host, agent, native_id, version, name);
@@ -61,6 +64,7 @@ CREATE TABLE IF NOT EXISTS events (
     PRIMARY KEY (session, id)
 );
 CREATE INDEX IF NOT EXISTS events_parent ON events (session, parent);
+CREATE INDEX IF NOT EXISTS sessions_parent ON sessions (parent_session);
 ";
 
 /// A rebuildable SQLite index of the data directory in `index.db`, for listing and resolving sessions.
@@ -121,6 +125,12 @@ pub(crate) struct MaterializationSession {
     pub leaf: Option<String>,
     /// Whether the active branch holds replayable events after its last reset.
     pub replayable: bool,
+    /// The recorded working directory.
+    pub cwd: Option<String>,
+    /// The directory the session moved from, when set.
+    pub moved_from: Option<String>,
+    /// The project identity recorded for the session.
+    pub project: Option<Project>,
 }
 
 /// A native session whose newest link on this host belongs to `session`.
@@ -131,6 +141,8 @@ pub(crate) struct MaterializationLink {
     pub removable: bool,
     /// The writer version of an export.
     pub writer_version: u32,
+    /// The relocation note written with an export, if any.
+    pub note: Option<String>,
 }
 
 impl Index {
@@ -371,13 +383,20 @@ impl Index {
     pub(crate) fn materialization_sessions(&self) -> Result<Vec<MaterializationSession>> {
         let db = self.db.lock().expect("index lock is not poisoned");
         let sessions = {
-            let mut statement =
-                db.prepare_cached("SELECT id, leaf, replayable FROM sessions ORDER BY id")?;
+            let mut statement = db.prepare_cached(
+                "SELECT id, leaf, replayable, cwd, moved_from, project_remote, project_root, project_path FROM sessions ORDER BY id",
+            )?;
             let rows = statement.query_map([], |row| {
+                let path: Option<String> = row.get(7)?;
+                let remote = row.get(5)?;
+                let root = row.get(6)?;
                 Ok(MaterializationSession {
                     id: row.get(0)?,
                     leaf: row.get(1)?,
                     replayable: row.get(2)?,
+                    cwd: row.get(3)?,
+                    moved_from: row.get(4)?,
+                    project: path.map(|path| Project { remote, root, path }),
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -390,7 +409,7 @@ impl Index {
         let db = self.db.lock().expect("index lock is not poisoned");
         let links = {
             let mut statement = db.prepare_cached(
-                "SELECT l.session, l.native_id, l.removable, l.writer_version FROM links l WHERE l.host = ?1 AND l.agent = ?2 AND NOT l.removed
+                "SELECT l.session, l.native_id, l.removable, l.writer_version, l.note FROM links l WHERE l.host = ?1 AND l.agent = ?2 AND NOT l.removed
                  AND NOT EXISTS (SELECT 1 FROM links newer WHERE newer.host = l.host AND newer.agent = l.agent AND newer.native_id = l.native_id AND (newer.version, newer.name, newer.session) > (l.version, l.name, l.session))
                  ORDER BY l.session, l.native_id",
             )?;
@@ -400,12 +419,25 @@ impl Index {
                     native_id: row.get(1)?,
                     removable: row.get(2)?,
                     writer_version: row.get(3)?,
+                    note: row.get(4)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         drop(db);
         Ok(links)
+    }
+
+    pub(crate) fn forks_of(&self, parent: &str) -> Result<Vec<String>> {
+        let db = self.db.lock().expect("index lock is not poisoned");
+        let forks = {
+            let mut statement =
+                db.prepare_cached("SELECT id FROM sessions WHERE parent_session = ?1 ORDER BY id")?;
+            let rows = statement.query_map([parent], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        drop(db);
+        Ok(forks)
     }
 
     pub(crate) fn sessions_without_project(&self) -> Result<Vec<(String, Option<String>)>> {
@@ -488,7 +520,29 @@ impl Index {
     ///
     /// Panics if the index mutex is poisoned.
     pub fn list(&self, cwd: Option<&str>, agent: Option<Agent>) -> Result<Vec<SessionSummary>> {
-        let identity = cwd.and_then(|cwd| identify(Path::new(cwd)));
+        self.list_matching(cwd.map(Path::new), agent, matches)
+    }
+
+    /// Sessions from `cwd` or any directory beneath it and linked to `agent`, most recently updated first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if querying the index fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the index mutex is poisoned.
+    pub fn list_subtree(&self, cwd: &Path, agent: Option<Agent>) -> Result<Vec<SessionSummary>> {
+        self.list_matching(Some(cwd), agent, matches_subtree)
+    }
+
+    fn list_matching(
+        &self,
+        cwd: Option<&Path>,
+        agent: Option<Agent>,
+        matcher: impl Fn(&Path, Option<&Project>, Option<&str>, Option<&Project>) -> bool,
+    ) -> Result<Vec<SessionSummary>> {
+        let identity = cwd.and_then(identify);
         let db = self.db.lock().expect("index lock is not poisoned");
         let mut sessions = Vec::new();
         {
@@ -528,8 +582,8 @@ impl Index {
             for row in rows {
                 let (summary, project) = row?;
                 if cwd.is_none_or(|cwd| {
-                    matches(
-                        Path::new(cwd),
+                    matcher(
+                        cwd,
                         identity.as_ref(),
                         summary.cwd.as_deref(),
                         project.as_ref(),
@@ -598,8 +652,8 @@ fn apply(transaction: &Transaction<'_>, loaded: Loaded) -> Result<()> {
     }
     if let Some((meta, links)) = loaded.records {
         transaction.prepare_cached(
-            "UPDATE sessions SET title = ?2, cwd = ?3, project_remote = ?4, project_root = ?5, project_path = ?6 WHERE id = ?1",
-        )?.execute(params![id, meta.title, meta.cwd, meta.project.as_ref().and_then(|project| project.remote.as_deref()), meta.project.as_ref().and_then(|project| project.root.as_deref()), meta.project.as_ref().map(|project| project.path.as_str())])?;
+            "UPDATE sessions SET title = ?2, cwd = ?3, moved_from = ?4, parent_session = ?5, project_remote = ?6, project_root = ?7, project_path = ?8 WHERE id = ?1",
+        )?.execute(params![id, meta.title, meta.cwd, meta.moved_from, meta.parent.as_ref().map(|parent| parent.session.as_str()), meta.project.as_ref().and_then(|project| project.remote.as_deref()), meta.project.as_ref().and_then(|project| project.root.as_deref()), meta.project.as_ref().map(|project| project.path.as_str())])?;
         transaction
             .prepare_cached("DELETE FROM links WHERE session = ?1")?
             .execute([&id])?;
@@ -609,8 +663,8 @@ fn apply(transaction: &Transaction<'_>, loaded: Loaded) -> Result<()> {
                 && !link.continued
                 && link.exported_digest.is_some();
             transaction.prepare_cached(
-                "INSERT INTO links (session, name, version, host, agent, native_id, path, removed, removable, writer_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            )?.execute(params![id, name, version, link.host, link.agent.name(), link.native_id, link.path, link.removed, removable, link.writer_version])?;
+                "INSERT INTO links (session, name, version, host, agent, native_id, path, removed, removable, writer_version, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?.execute(params![id, name, version, link.host, link.agent.name(), link.native_id, link.path, link.removed, removable, link.writer_version, link.note])?;
         }
     }
     if events_changed {

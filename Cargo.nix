@@ -53,6 +53,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "baton-bundle" = rec {
+      packageId = "baton-bundle";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "baton-bundle";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "baton-cli" = rec {
       packageId = "baton-cli";
       build = internal.buildRustCrateWithFeatures {
@@ -227,6 +237,65 @@ rec {
         ];
 
       };
+      "baton-bundle" = rec {
+        crateName = "baton-bundle";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/baton-bundle; };
+        libName = "baton_bundle";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "baton-adapters";
+            packageId = "baton-adapters";
+          }
+          {
+            name = "baton-core";
+            packageId = "baton-core";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+            features = [ "derive" "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
       "baton-cli" = rec {
         crateName = "baton-cli";
         version = "0.1.0";
@@ -247,6 +316,10 @@ rec {
           {
             name = "baton-adapters";
             packageId = "baton-adapters";
+          }
+          {
+            name = "baton-bundle";
+            packageId = "baton-bundle";
           }
           {
             name = "baton-core";
@@ -272,6 +345,11 @@ rec {
             packageId = "serde_json";
             usesDefaultFeatures = false;
             features = [ "std" ];
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
           }
           {
             name = "tempfile";
@@ -920,6 +998,27 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
+      "filetime" = rec {
+        crateName = "filetime";
+        version = "0.2.30";
+        edition = "2018";
+        sha256 = "1mxy9l7kls28dipa56ryw4y3spa9gwpmz9qh9h6ij0hrkxx5w9g1";
+        authors = [
+          "Alex Crichton <alex@alexcrichton.com>"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+        ];
+
       };
       "find-msvc-tools" = rec {
         crateName = "find-msvc-tools";
@@ -2477,6 +2576,27 @@ rec {
           "test" = [ "syn-test-suite/all-features" ];
         };
         resolvedDefaultFeatures = [ "clone-impls" "default" "derive" "extra-traits" "full" "parsing" "printing" "proc-macro" "visit" "visit-mut" ];
+      };
+      "tar" = rec {
+        crateName = "tar";
+        version = "0.4.47";
+        edition = "2021";
+        sha256 = "0z18cn1xxqv6maqcbvmz9rch7lcvlbfksf3hlq0nd0yd8awkh59p";
+        dependencies = [
+          {
+            name = "filetime";
+            packageId = "filetime";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+        ];
+        features = {
+          "default" = [ "xattr" ];
+          "xattr" = [ "dep:xattr" ];
+        };
       };
       "tempfile" = rec {
         crateName = "tempfile";

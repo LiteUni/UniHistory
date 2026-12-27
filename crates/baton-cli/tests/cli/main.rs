@@ -1,6 +1,8 @@
 //! End-to-end runs of the `baton` binary against isolated agent stores: incremental imports, backflow, forks and materialization.
 
 #[cfg(test)]
+mod bundle;
+#[cfg(test)]
 mod migration;
 #[cfg(test)]
 mod paseo_failures;

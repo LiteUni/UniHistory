@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::{Result, bail};
 use baton_core::{Adapter, Agent, Source};
 
@@ -28,6 +30,18 @@ pub fn source(agent: Agent) -> Result<Box<dyn Source>> {
         writable => adapter(writable)?,
     };
     Ok(source)
+}
+
+/// Where `agent` keeps project memory for `cwd` outside the project directory, if anywhere.
+///
+/// # Errors
+///
+/// Returns an error if locating the agent's default directory fails.
+pub fn memory_dir(agent: Agent, cwd: &Path) -> Result<Option<PathBuf>> {
+    if agent == Agent::Paseo {
+        return Ok(None);
+    }
+    Ok(source(agent)?.memory_dir(cwd))
 }
 
 /// The adapter that also writes `agent`'s sessions, at the agent's default location; fails for agents baton can only read, and for Paseo.

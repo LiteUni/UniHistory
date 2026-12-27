@@ -18,6 +18,9 @@ pub(crate) fn run(baton: &Baton, query: &str) -> Result<()> {
     if let Some(cwd) = &meta.cwd {
         writeln!(output, "cwd      {cwd}")?;
     }
+    if let Some(moved_from) = &meta.moved_from {
+        writeln!(output, "moved    from {moved_from}")?;
+    }
     if let Some(project) = &meta.project {
         writeln!(
             output,

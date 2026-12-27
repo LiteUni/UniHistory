@@ -210,6 +210,8 @@ impl Baton {
                         .as_ref()
                         .and_then(|cursor| cursor.event.as_deref())
                         .or(link.exported_leaf.as_deref()),
+                    link.note.as_deref(),
+                    link.note_after,
                     drafts,
                 ),
             }
@@ -362,8 +364,11 @@ impl Baton {
                 writer_version: 0,
                 continued: direction == Direction::Export,
                 removed: false,
+                note: None,
+                note_after: None,
                 direction,
             }],
+            moved_from: None,
         };
         self.store
             .create(&meta, events, incoming.info.created.as_deref())?;

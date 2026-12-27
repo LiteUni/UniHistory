@@ -27,4 +27,6 @@ pub use self::model::{
 };
 pub use self::project::Project;
 pub use self::storage::{Blobs, Store};
-pub use self::sync::{Baton, Exported, ImportOutcome, Materialized, Migrated, materialization_cwd};
+pub use self::sync::{
+    Baton, Exported, ImportOutcome, Materialized, Migrated, VerifiedBatch, materialization_cwd,
+};

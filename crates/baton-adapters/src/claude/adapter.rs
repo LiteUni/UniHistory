@@ -68,6 +68,15 @@ impl Source for ClaudeAdapter {
     ) -> Result<NativeRead> {
         journal::read(&session.path, cursor, |_| TranscriptParser::new(blobs))
     }
+
+    fn memory_dir(&self, cwd: &Path) -> Option<PathBuf> {
+        Some(
+            self.root
+                .join("projects")
+                .join(project_key::from_cwd(&cwd.to_string_lossy()))
+                .join("memory"),
+        )
+    }
 }
 
 impl Adapter for ClaudeAdapter {

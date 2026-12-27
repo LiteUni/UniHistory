@@ -51,6 +51,8 @@ baton export <id> --to paseo --provider claude  # write it for Claude Code, then
 baton export <id> --to rikkahub --backup <file> # add the session to a RikkaHub backup
 baton resume <id> --in codex [--cwd <dir>]      # export, then open it in Codex
 baton materialize --in omp --in claude          # write every session into each agent, in the matching local project
+baton pack [<id>...] [--cwd [<dir>]] [--import] -o <file> [--sessions-only | --self-contained] [--since <file>]
+baton unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [--sessions-only] [--in <agent>] [--backup <file>]
 baton migrate                                   # upgrade a data directory written by an older baton to the current format
 ```
 
@@ -63,6 +65,8 @@ baton migrate                                   # upgrade a data directory writt
 - `baton materialize --in <agent>` (repeatable) imports that agent, then writes every session it lacks on this machine so its resume list shows them; rerunning writes nothing new, except that if a newer baton writes that agent's sessions differently, it replaces any copy an older baton wrote there that was not continued in the agent.
 - The data directory only ever gains files and session ids derive from the native session, so machines sync by copying files between data directories (for example through a git repository); a session continued on two machines keeps both branches, the newest is active and `baton show` lists the others.
 - `export`, `resume`, and `materialize` place a session in the checkout under `BATON_PROJECTS` with the same git identity (the git remote, `origin` preferred, or the root commit when either side has no remote, where the directory inside the repository already exists), falling back to `BATON_PATH_MAP` and then the recorded directory; `list --cwd` also matches sessions recorded under another machine's path of the same repository.
+- `baton pack` bundles sessions (every session in the current directory tree when neither `<id>` nor `--cwd` is given) into a zstd-compressed tar archive, printing only the packed session ids on stdout. Pass `--import` to import every agent first. Unless `--sessions-only` is given, the archive also carries the workspace state (`HEAD`, index, non-ignored files, submodule commits, Git LFS objects, and local agent memory) while leaving the sender's repository untouched; `--self-contained` includes full history instead of relying on the upstream remote, and `--since <file>` carries only what an earlier complete bundle lacks.
+- `baton unpack` verifies the bundle and its workspace snapshot before merging sessions or writing to `--into <dir>` (or adding a new worktree under `--worktree-of <dir>`). Restoring a bundle with Git LFS objects requires `git-lfs`. Pass `--in <agent>` (repeatable) to materialize the unpacked sessions into those agents at the restored path, and `--backup <file>` when `--in rikkahub` is selected.
 
 ## Configuration
 

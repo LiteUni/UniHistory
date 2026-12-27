@@ -18,23 +18,33 @@ pub(super) fn forked(parent: &str, base: Option<&str>, agent: Agent, native_id: 
     ))
 }
 
+// A deterministic fork created when merging a diverged bundle branch into `parent`
+pub(super) fn merged_fork(parent: &str, base: Option<&str>, branch_event: &str) -> String {
+    derive(&format!(
+        "bundle-fork:{parent}:{}:{branch_event}",
+        base.unwrap_or_default()
+    ))
+}
+
 // An old-layout session that no native session identifies
 pub(super) fn legacy(old: &str) -> String {
     derive(&format!("legacy:{old}"))
 }
 
-// The writer version keeps a rewrite from colliding with the export it replaces, which is removed only after the new one is written
+// The writer version and relocation note keep a rewrite from colliding with the export it replaces, which is removed only after the new one is written
 pub(super) fn exported(
     session: &str,
     host: &str,
     agent: Agent,
     leaf: Option<&str>,
     writer_version: u32,
+    note: Option<&str>,
 ) -> Uuid {
-    uuid(&format!(
+    let base = format!(
         "export:{session}:{host}:{agent}:{}:{writer_version}",
         leaf.unwrap_or_default()
-    ))
+    );
+    note.map_or_else(|| uuid(&base), |note| uuid(&format!("{base}:{note}")))
 }
 
 fn derive(name: &str) -> String {

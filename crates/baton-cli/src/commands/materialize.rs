@@ -10,13 +10,19 @@ use baton_core::{
 
 use super::{export, import};
 
-enum Target {
+pub(crate) enum Target {
     Adapter(Box<dyn Adapter>),
     // Paseo keeps no sessions of its own and writes through the adapters of its providers.
     Paseo(Paseo),
 }
 
 pub(crate) fn run(baton: &mut Baton, agents: &[Agent], backup: Option<&Path>) -> Result<()> {
+    let targets = validate_targets(agents, backup)?;
+    materialize_targets(baton, targets, None)
+}
+
+/// Validates and initializes target adapters before any write or bundle unpack happens.
+pub(crate) fn validate_targets(agents: &[Agent], backup: Option<&Path>) -> Result<Vec<Target>> {
     if backup.is_some() && !agents.contains(&Agent::Rikkahub) {
         bail!("--backup is only valid with rikkahub");
     }
@@ -34,16 +40,28 @@ pub(crate) fn run(baton: &mut Baton, agents: &[Agent], backup: Option<&Path>) ->
             )?),
         });
     }
+    Ok(targets)
+}
+
+pub(crate) fn materialize_targets(
+    baton: &mut Baton,
+    targets: Vec<Target>,
+    sessions: Option<&HashSet<String>>,
+) -> Result<()> {
     for target in targets {
         match target {
-            Target::Adapter(adapter) => materialize_agent(baton, adapter.as_ref())?,
-            Target::Paseo(paseo) => materialize_paseo(baton, &paseo)?,
+            Target::Adapter(adapter) => materialize_agent(baton, adapter.as_ref(), sessions)?,
+            Target::Paseo(paseo) => materialize_paseo(baton, &paseo, sessions)?,
         }
     }
     Ok(())
 }
 
-fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
+fn materialize_agent(
+    baton: &mut Baton,
+    adapter: &dyn Adapter,
+    sessions: Option<&HashSet<String>>,
+) -> Result<()> {
     let agent = adapter.agent();
     let natives = match adapter.discover(None) {
         Ok(natives) => natives,
@@ -55,9 +73,21 @@ fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
         }
     };
     let mut tally = import::Tally::default();
-    import::import_sessions(baton, adapter, &natives, &mut tally);
-    import::finish(baton, &tally)?;
-    baton.refresh()?;
+    match sessions {
+        None => {
+            import::import_sessions(baton, adapter, &natives, &mut tally);
+            import::finish(baton, &tally)?;
+            baton.refresh()?;
+        }
+        Some(selected) => {
+            let relevant = relevant_natives(baton, agent, &natives, selected)?;
+            if !relevant.is_empty() {
+                import::import_sessions(baton, adapter, &relevant, &mut tally);
+                import::finish(baton, &tally)?;
+                baton.refresh()?;
+            }
+        }
+    }
     // Whoever registered them, Paseo agents keep opening the provider sessions they point at.
     let protected = if Paseo::supports(agent) {
         wrapped_natives(
@@ -70,18 +100,68 @@ fn materialize_agent(baton: &mut Baton, adapter: &dyn Adapter) -> Result<()> {
     };
     report(
         agent,
-        &baton.materialize(adapter, &natives, None, &protected)?,
+        &baton.materialize(adapter, &natives, sessions, &protected)?,
     );
     Ok(())
 }
 
+fn relevant_natives(
+    baton: &Baton,
+    agent: Agent,
+    natives: &[NativeSession],
+    selected: &HashSet<String>,
+) -> Result<Vec<NativeSession>> {
+    let mut relevant = Vec::new();
+    for native in natives {
+        if baton
+            .index
+            .linked_session_any_host(Some(agent), &native.id)?
+            .is_some_and(|id| selected.contains(&id))
+        {
+            relevant.push(native.clone());
+        }
+    }
+    Ok(relevant)
+}
+
 // Restores every session that was a Paseo agent under each of its providers Paseo has turned on, except where an archived agent holds it; without a running daemon only the provider sessions are written.
-fn materialize_paseo(baton: &mut Baton, paseo: &Paseo) -> Result<()> {
+fn materialize_paseo(
+    baton: &mut Baton,
+    paseo: &Paseo,
+    sessions: Option<&HashSet<String>>,
+) -> Result<()> {
     let agents = paseo.discover()?;
     let mut tally = import::Tally::default();
-    import::import_registrations(baton, paseo, &agents.active, &mut tally)?;
+    let mut imported_any = false;
+    match sessions {
+        None => {
+            import::import_registrations(baton, paseo, &agents.active, &mut tally)?;
+            imported_any = true;
+        }
+        Some(selected) => {
+            let mut relevant = Vec::new();
+            for registration in &agents.active {
+                let linked = baton
+                    .index
+                    .linked_session_any_host(Some(Agent::Paseo), &registration.id)?
+                    .is_some_and(|id| selected.contains(&id))
+                    || import::wrapped_session(baton, registration)?
+                        .is_some_and(|(id, _)| selected.contains(&id));
+                if linked {
+                    relevant.push(registration.clone());
+                }
+            }
+            if !relevant.is_empty() {
+                import::import_registrations(baton, paseo, &relevant, &mut tally)?;
+                imported_any = true;
+            }
+        }
+    }
     let mut groups: HashMap<Agent, HashSet<String>> = HashMap::new();
     for (id, link) in baton.registry_sessions(Agent::Paseo)? {
+        if sessions.is_some_and(|selected| !selected.contains(&id)) {
+            continue;
+        }
         if let Some(provider) = link.provider
             && paseo.providers().contains(&provider.agent)
         {
@@ -93,14 +173,25 @@ fn materialize_paseo(baton: &mut Baton, paseo: &Paseo) -> Result<()> {
         let adapter = baton_adapters::adapter(provider)?;
         match adapter.discover(None) {
             Ok(natives) => {
-                import::import_sessions(baton, adapter.as_ref(), &natives, &mut tally);
+                if sessions.is_none() {
+                    import::import_sessions(baton, adapter.as_ref(), &natives, &mut tally);
+                    imported_any = true;
+                } else {
+                    let relevant = relevant_natives(baton, provider, &natives, &ids)?;
+                    if !relevant.is_empty() {
+                        import::import_sessions(baton, adapter.as_ref(), &relevant, &mut tally);
+                        imported_any = true;
+                    }
+                }
                 discovered.push((adapter, natives, ids));
             }
             Err(error) => eprintln!("baton: {provider}: {error:#}"),
         }
     }
-    import::finish(baton, &tally)?;
-    baton.refresh()?;
+    if imported_any {
+        import::finish(baton, &tally)?;
+        baton.refresh()?;
+    }
     let available = paseo.available();
     if !available {
         eprintln!("baton: paseo daemon is not running; skipping registration and deletion");
@@ -230,7 +321,10 @@ fn current_native<'a>(
     let (Some(native), Some(leaf)) = (natives.get(newest.as_str()).copied(), path.last()) else {
         return Ok(None);
     };
-    let holds_leaf = (leaf.origin.agent == provider && leaf.origin.native_id == newest)
+    let holds_leaf = leaf
+        .origin
+        .as_ref()
+        .is_some_and(|origin| origin.agent == provider && origin.native_id == newest)
         || session.meta.links.iter().any(|link| {
             link.host == baton.host()
                 && link.agent == provider

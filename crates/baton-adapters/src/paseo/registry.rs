@@ -312,6 +312,8 @@ impl Paseo {
             writer_version: 0,
             continued: false,
             removed: false,
+            note: None,
+            note_after: None,
         }
     }
 

@@ -32,14 +32,18 @@ impl Session {
         }
     }
 
+    /// Every event in the order it was appended, all branches included.
+    #[must_use]
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.index.contains_key(id)
     }
 
-    pub(crate) fn children(&self, parent: Option<&str>) -> impl Iterator<Item = &Event> {
-        self.events
-            .iter()
-            .filter(move |event| event.parent.as_deref() == parent)
+    pub(crate) fn event(&self, id: &str) -> Option<&Event> {
+        self.index.get(id).map(|&index| &self.events[index])
     }
 
     pub(crate) fn last(&self) -> Option<&Event> {
