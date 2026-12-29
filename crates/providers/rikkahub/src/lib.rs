@@ -8,3 +8,4 @@ mod parser;
 mod writer;
 
 pub use self::adapter::RikkahubAdapter;
+pub use self::backup::ZipKind;

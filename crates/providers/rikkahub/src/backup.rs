@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -27,6 +27,163 @@ const DEFAULT_ASSISTANT: &str = "0950e2dc-9bd5-4801-afa3-aa887aa36b4e";
 const SCHEMA: &str = include_str!("schema.sql");
 // The schema version SCHEMA creates, the only one whose rows unihistory knows.
 const SCHEMA_VERSION: i64 = 32;
+
+const MAX_ARCHIVE_ENTRIES: usize = 50_000;
+const MAX_CENTRAL_DIR_BYTES: u64 = 32 * 1024 * 1024;
+const EOCD_SEARCH_BYTES: u64 = 22 + 65_535;
+const ZIP64_LOCATOR_LEN: usize = 20;
+const ZIP64_EOCD_MIN_LEN: usize = 56;
+
+/// What kind of archive a `.zip` file appears to be based on its central directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZipKind {
+    /// A `RikkaHub` backup containing `rikka_hub.db`, or an incomplete backup containing `settings.json`.
+    Rikkahub,
+    /// An `AfterChat`-style archive containing Markdown files, or an empty archive.
+    Markdown,
+    /// A `.zip` archive matching neither `RikkaHub` nor `AfterChat`.
+    Other,
+}
+
+pub(super) fn classify_zip(path: &Path) -> Result<ZipKind> {
+    let mut archive = open_checked_zip(path)?;
+    if archive.index_for_name(DATABASE).is_some() {
+        return Ok(ZipKind::Rikkahub);
+    }
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index)?;
+        let name = entry.name()?;
+        if !entry.is_dir()
+            && Path::new(&*name).extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+            })
+        {
+            return Ok(ZipKind::Markdown);
+        }
+    }
+    if archive.index_for_name(SETTINGS).is_some() {
+        return Ok(ZipKind::Rikkahub);
+    }
+    if archive.is_empty() {
+        return Ok(ZipKind::Markdown);
+    }
+    Ok(ZipKind::Other)
+}
+
+fn open_checked_zip(path: &Path) -> Result<ZipArchive<File>> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    check_zip_limits(&mut file, path)?;
+    file.rewind()
+        .with_context(|| format!("rewinding {}", path.display()))?;
+    let archive = ZipArchive::new(file).with_context(|| format!("reading {}", path.display()))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        bail!(
+            "archive {} has {} entries, exceeding the {MAX_ARCHIVE_ENTRIES} entry limit",
+            path.display(),
+            archive.len()
+        );
+    }
+    Ok(archive)
+}
+
+fn check_zip_limits(file: &mut File, path: &Path) -> Result<()> {
+    let len = file
+        .metadata()
+        .with_context(|| format!("inspecting {}", path.display()))?
+        .len();
+    let tail_len = len.min(EOCD_SEARCH_BYTES);
+    let tail_start = len - tail_len;
+    file.seek(SeekFrom::Start(tail_start))
+        .with_context(|| format!("seeking {}", path.display()))?;
+    let mut tail = Vec::with_capacity(usize::try_from(tail_len).unwrap_or(0));
+    Read::by_ref(file)
+        .take(tail_len)
+        .read_to_end(&mut tail)
+        .with_context(|| format!("reading footer of {}", path.display()))?;
+    let Some(pos) = tail
+        .windows(4)
+        .rposition(|window| window == b"PK\x05\x06")
+        .filter(|&pos| pos + 22 <= tail.len())
+    else {
+        return Ok(());
+    };
+    let entries = u16::from_le_bytes([tail[pos + 10], tail[pos + 11]]);
+    let cd_size = u32::from_le_bytes([
+        tail[pos + 12],
+        tail[pos + 13],
+        tail[pos + 14],
+        tail[pos + 15],
+    ]);
+    if entries != u16::MAX && usize::from(entries) > MAX_ARCHIVE_ENTRIES {
+        bail!(
+            "archive {} declares {entries} entries, exceeding the {MAX_ARCHIVE_ENTRIES} entry limit",
+            path.display()
+        );
+    }
+    if cd_size != u32::MAX && u64::from(cd_size) > MAX_CENTRAL_DIR_BYTES {
+        bail!(
+            "archive {} central directory is {cd_size} bytes, exceeding the {MAX_CENTRAL_DIR_BYTES} byte limit",
+            path.display()
+        );
+    }
+    if entries == u16::MAX || cd_size == u32::MAX {
+        let Some(locator_pos) = pos.checked_sub(ZIP64_LOCATOR_LEN) else {
+            bail!(
+                "archive {} uses ZIP64 sentinel counts without a ZIP64 locator",
+                path.display()
+            );
+        };
+        let locator = &tail[locator_pos..pos];
+        if &locator[0..4] != b"PK\x06\x07" {
+            bail!(
+                "archive {} uses ZIP64 sentinel counts without a valid ZIP64 locator",
+                path.display()
+            );
+        }
+        let eocd64_offset = u64::from_le_bytes([
+            locator[8],
+            locator[9],
+            locator[10],
+            locator[11],
+            locator[12],
+            locator[13],
+            locator[14],
+            locator[15],
+        ]);
+        file.seek(SeekFrom::Start(eocd64_offset))
+            .with_context(|| format!("seeking ZIP64 footer of {}", path.display()))?;
+        let mut eocd64 = [0_u8; ZIP64_EOCD_MIN_LEN];
+        file.read_exact(&mut eocd64)
+            .with_context(|| format!("reading ZIP64 footer of {}", path.display()))?;
+        if &eocd64[0..4] != b"PK\x06\x06" {
+            bail!(
+                "archive {} has an invalid ZIP64 end-of-central-directory record",
+                path.display()
+            );
+        }
+        let entries64 = u64::from_le_bytes([
+            eocd64[32], eocd64[33], eocd64[34], eocd64[35], eocd64[36], eocd64[37], eocd64[38],
+            eocd64[39],
+        ]);
+        let cd_size64 = u64::from_le_bytes([
+            eocd64[40], eocd64[41], eocd64[42], eocd64[43], eocd64[44], eocd64[45], eocd64[46],
+            eocd64[47],
+        ]);
+        if entries64 > MAX_ARCHIVE_ENTRIES as u64 {
+            bail!(
+                "archive {} declares {entries64} entries, exceeding the {MAX_ARCHIVE_ENTRIES} entry limit",
+                path.display()
+            );
+        }
+        if cd_size64 > MAX_CENTRAL_DIR_BYTES {
+            bail!(
+                "archive {} central directory is {cd_size64} bytes, exceeding the {MAX_CENTRAL_DIR_BYTES} byte limit",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
 
 // A backup unpacked into a temporary directory, whose database writes edit in place until `pack` puts it back.
 #[derive(Debug)]
@@ -54,9 +211,7 @@ struct State {
 impl Unpacked {
     pub(super) fn open(path: &Path) -> Result<Self> {
         let stamp = Stamp::of(path)?;
-        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let mut archive =
-            ZipArchive::new(file).with_context(|| format!("reading {}", path.display()))?;
+        let mut archive = open_checked_zip(path)?;
         let Some(database) = archive.index_for_name(DATABASE) else {
             bail!(
                 "{} holds no {DATABASE}; include the database when exporting the backup from RikkaHub",

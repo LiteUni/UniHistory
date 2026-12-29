@@ -71,7 +71,12 @@ fn an_import_keeps_what_it_could_read_and_still_fails() {
     let home = Home::new();
     claude_session(&home, CLAUDE_ID);
     break_pi(&home);
-    assert!(!home.run(&["import"]).status.success());
+    let output = home.run(&["import"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("1 import failed (pi)"),
+        "expected named failure summary for pi: {stderr}"
+    );
     assert_eq!(home.sessions(&[]).len(), 1);
 }
 

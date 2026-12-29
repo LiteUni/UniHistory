@@ -49,9 +49,11 @@ impl PiAdapter {
     fn probe(&self, file: &Path) -> Result<Option<NativeSession>> {
         let head = files::head(file, 2)?;
         let slotted = head.first().is_some_and(|first| first["type"] == "title");
-        let header = head
-            .get(usize::from(slotted))
-            .filter(|header| header["type"] == "session" && slotted == self.is_omp());
+        let header = head.get(usize::from(slotted)).filter(|header| {
+            header["type"] == "session"
+                && !header["createdAt"].is_number()
+                && slotted == self.is_omp()
+        });
         let Some(id) = header.and_then(|header| header["id"].as_str()) else {
             return Ok(None);
         };

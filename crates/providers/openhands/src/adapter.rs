@@ -53,6 +53,9 @@ impl OpenhandsAdapter {
 
     // A conversation directory is named after the conversation's UUID without dashes.
     fn probe(dir: &Path) -> Result<Option<NativeSession>> {
+        if !dir.is_dir() {
+            return Ok(None);
+        }
         let Some(id) = dir
             .file_name()
             .and_then(|name| name.to_str())

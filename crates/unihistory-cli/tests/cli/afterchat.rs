@@ -660,3 +660,104 @@ fn resume_refuses_afterchat_without_exporting() {
         "refused resume must record no export"
     );
 }
+
+#[test]
+fn import_path_without_agent_detects_afterchat_and_rejects_invalid_inputs() {
+    let home = Home::new();
+    let archive = home.path("exports.zip");
+    let md_in_zip = sample_markdown(
+        "https://chat.deepseek.com/a/chat/s/01625477-ad60-45f1-ace5-9dd1ed7a3947",
+        "Zip question",
+        "Zip thought",
+        "Zip answer",
+        "- [Ref](https://example.com/zip)",
+    );
+    write_zip(&archive, &[("chat.md", md_in_zip.as_bytes())]);
+
+    let zip_run = home.run(&["import", "--path", archive.to_str().unwrap()]);
+    assert!(
+        zip_run.status.success() && zip_run.stderr.is_empty(),
+        "zip import without --agent should succeed silently: stdout={} stderr={}",
+        String::from_utf8_lossy(&zip_run.stdout),
+        String::from_utf8_lossy(&zip_run.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&zip_run.stdout)
+            .contains("1 new, 0 updated, 0 forked, 0 unchanged"),
+        "expected one new session from zip: {}",
+        String::from_utf8_lossy(&zip_run.stdout)
+    );
+
+    let single = home.path("single.md");
+    fs::write(
+        &single,
+        sample_markdown(
+            "https://gemini.google.com/app/autodetect-single",
+            "Single auto question",
+            "Single auto thought",
+            "Single auto answer",
+            "- [Ref](https://example.com/single)",
+        ),
+    )
+    .unwrap();
+    let md_run = home.run(&["import", "--path", single.to_str().unwrap()]);
+    assert!(
+        md_run.status.success() && md_run.stderr.is_empty(),
+        "markdown import without --agent should succeed silently: stderr={}",
+        String::from_utf8_lossy(&md_run.stderr)
+    );
+
+    let dir = home.path("exports-dir");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("chat.md"),
+        sample_markdown(
+            "https://gemini.google.com/app/autodetect-dir",
+            "Dir auto question",
+            "Dir auto thought",
+            "Dir auto answer",
+            "- [Ref](https://example.com/dir)",
+        ),
+    )
+    .unwrap();
+    let dir_run = home.run(&["import", "--path", dir.to_str().unwrap()]);
+    assert!(
+        dir_run.status.success() && dir_run.stderr.is_empty(),
+        "directory import without --agent should succeed silently: stderr={}",
+        String::from_utf8_lossy(&dir_run.stderr)
+    );
+    assert_eq!(
+        home.sessions(&["--agent", "afterchat"]).len(),
+        3,
+        "expected zip, markdown, and directory sessions to import without --agent"
+    );
+
+    let corrupt = home.path("corrupt.zip");
+    fs::write(&corrupt, b"not a zip").unwrap();
+    let other_zip = home.path("other.zip");
+    write_zip(&other_zip, &[("notes.txt", b"hello")]);
+    let bad_md = home.path("bad.md");
+    fs::write(&bad_md, "## Metadata\n\nNo conversation here.\n").unwrap();
+    let plain = home.path("notes.txt");
+    fs::write(&plain, b"plain text").unwrap();
+
+    for (target, expected) in [
+        (&corrupt, "reading"),
+        (&other_zip, "rikka_hub.db"),
+        (&bad_md, "afterchat:"),
+        (&plain, "no supported agent recognizes"),
+    ] {
+        let output = home.run(&["import", "--path", target.to_str().unwrap()]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stdout.is_empty()
+                && stderr.lines().count() == 1
+                && stderr.contains(expected),
+            "unexpected failure output for {}: status={} stdout={stdout:?} stderr={stderr:?}",
+            target.display(),
+            output.status
+        );
+    }
+}

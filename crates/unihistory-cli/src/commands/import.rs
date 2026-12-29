@@ -10,6 +10,10 @@ use unihistory_core::{
     Agent, Direction, ImportOutcome, NativeSession, SessionMeta, Source, UniHistory,
 };
 
+use crate::error;
+
+const MAX_LISTED_FAILURES: usize = 5;
+
 #[derive(Default)]
 pub(crate) struct Tally {
     created: usize,
@@ -17,13 +21,43 @@ pub(crate) struct Tally {
     forked: usize,
     unchanged: usize,
     failed: usize,
+    failed_subjects: Vec<String>,
     quiet: bool,
 }
 
 impl Tally {
     fn fail(&mut self, subject: impl Display, error: &Error) {
-        eprintln!("unihistory: {subject}: {error:#}");
+        let subject = subject.to_string();
+        eprintln!("unihistory: {subject}: {}", error::format_error(error));
+        if self.failed_subjects.len() < MAX_LISTED_FAILURES {
+            self.failed_subjects.push(subject);
+        }
         self.failed += 1;
+    }
+
+    const fn processed(&self) -> usize {
+        self.created + self.updated + self.forked + self.unchanged
+    }
+
+    fn failure_summary(&self) -> Option<String> {
+        if self.failed == 0 {
+            return None;
+        }
+        let noun = if self.failed == 1 {
+            "import"
+        } else {
+            "imports"
+        };
+        let subjects = if self.failed > self.failed_subjects.len() {
+            format!(
+                "{}, and {} more",
+                self.failed_subjects.join(", "),
+                self.failed - self.failed_subjects.len()
+            )
+        } else {
+            self.failed_subjects.join(", ")
+        };
+        Some(format!("{} {noun} failed ({subjects})", self.failed))
     }
 }
 
@@ -35,12 +69,9 @@ pub(crate) fn run(
 ) -> Result<()> {
     let tally = import_agents(unihistory, agent, path, false)?;
     finish(unihistory, &tally)?;
-    match tally.failed {
-        0 => Ok(()),
-        failed if agent.is_none() && path.is_some() => bail!(
-            "imports failed: {failed}; without --agent every agent reads the --path, so pass --agent when it belongs to one"
-        ),
-        failed => bail!("imports failed: {failed}"),
+    match tally.failure_summary() {
+        None => Ok(()),
+        Some(summary) => bail!("{summary}"),
     }
 }
 
@@ -52,8 +83,8 @@ pub(crate) fn import_quiet(unihistory: &mut UniHistory) -> Result<()> {
     }
     unihistory.backfill_projects()?;
     unihistory.refresh()?;
-    if tally.failed > 0 {
-        bail!("imports failed: {}", tally.failed);
+    if let Some(summary) = tally.failure_summary() {
+        bail!("{summary}");
     }
     Ok(())
 }
@@ -65,29 +96,33 @@ fn import_agents(
     quiet: bool,
 ) -> Result<Tally> {
     // Several agents find nothing at a path that does not exist, which would hide a mistyped one.
-    if let Some(path) = path {
-        fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
-    }
-    let agents = agent.map_or_else(
-        || {
-            Agent::ALL
-                .into_iter()
-                .filter(|&agent| unihistory_adapters::is_enabled(agent))
-                .collect()
-        },
-        |agent| vec![agent],
-    );
+    let agents = match (agent, path) {
+        (Some(agent), path) => {
+            if let Some(path) = path {
+                fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
+            }
+            vec![agent]
+        }
+        (None, Some(path)) => unihistory_adapters::agents_for_path(path)?,
+        (None, None) => Agent::ALL
+            .into_iter()
+            .filter(|&agent| unihistory_adapters::is_enabled(agent))
+            .collect(),
+    };
     let mut tally = Tally {
         quiet,
         ..Tally::default()
     };
-    for agent in agents {
+    for &agent in &agents {
         let imported = if agent == Agent::Paseo {
             import_paseo(unihistory, path, &mut tally)
         } else {
             import_store(unihistory, agent, path, &mut tally)
         };
         if let Err(error) = imported {
+            if agents.len() == 1 && tally.processed() == 0 && tally.failed == 0 {
+                return Err(error.context(agent));
+            }
             tally.fail(agent, &error);
         }
     }

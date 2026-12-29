@@ -9,6 +9,7 @@ use unihistory_core::{
 };
 
 use super::{export, import};
+use crate::error;
 
 pub(crate) enum Target {
     Adapter(Box<dyn Adapter>),
@@ -94,7 +95,7 @@ fn materialize_agent(
         // The backup or export path was named on the command line, so one that cannot be read fails the command.
         Err(error) if matches!(agent, Agent::Rikkahub | Agent::Afterchat) => return Err(error),
         Err(error) => {
-            eprintln!("unihistory: {agent}: {error:#}");
+            eprintln!("unihistory: {agent}: {}", error::format_error(&error));
             return Ok(());
         }
     };
@@ -216,7 +217,7 @@ fn materialize_paseo(
                 }
                 discovered.push((adapter, natives, ids));
             }
-            Err(error) => eprintln!("unihistory: {provider}: {error:#}"),
+            Err(error) => eprintln!("unihistory: {provider}: {}", error::format_error(&error)),
         }
     }
     if imported_any {

@@ -98,6 +98,12 @@ pub fn read_dir(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// Returns whether `value` parses as a UUID.
+#[must_use]
+pub fn is_uuid(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok()
+}
+
 /// Builds a [`NativeSession`] when `file` is named `<uuid>.jsonl`.
 ///
 /// # Errors
@@ -108,7 +114,7 @@ pub fn uuid_jsonl_session(file: &Path) -> Result<Option<NativeSession>> {
         .file_name()
         .and_then(|name| name.to_str())
         .and_then(|name| name.strip_suffix(".jsonl"))
-        .filter(|id| Uuid::parse_str(id).is_ok())
+        .filter(|id| is_uuid(id))
     else {
         return Ok(None);
     };

@@ -4,6 +4,7 @@
 
 mod cli;
 mod commands;
+mod error;
 mod render;
 mod resolve;
 
@@ -17,7 +18,7 @@ fn main() -> ExitCode {
     match Cli::parse().run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("unihistory: {error:#}");
+            eprintln!("unihistory: {}", error::format_error(&error));
             ExitCode::FAILURE
         }
     }

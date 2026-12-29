@@ -46,7 +46,10 @@ impl DshAdapter {
         let Some(id) = header["id"].as_str() else {
             return Ok(None);
         };
-        if header["type"] != "session" || header["origin"] == "subagent" {
+        if header["type"] != "session"
+            || !header["createdAt"].is_number()
+            || header["origin"] == "subagent"
+        {
             return Ok(None);
         }
         Ok(Some(NativeSession {

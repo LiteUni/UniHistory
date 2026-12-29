@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod detect;
 mod migrate;
 mod registry;
 
@@ -32,5 +33,6 @@ pub use unihistory_provider_rikkahub::RikkahubAdapter;
 pub use unihistory_provider_vibe::VibeAdapter;
 pub use unihistory_provider_zcode::ZcodeAdapter;
 
+pub use self::detect::agents_for_path;
 pub use self::migrate::migrate_exports;
 pub use self::registry::{adapter, is_enabled, memory_dir, source};

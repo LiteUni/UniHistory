@@ -14,7 +14,7 @@ use unihistory_core::{
     Stamp, time,
 };
 
-use super::backup::Unpacked;
+use super::backup::{Unpacked, ZipKind};
 use super::{parser, writer};
 
 /// Conversations of [RikkaHub](https://github.com/rikkahub/rikkahub) in the backups its Android app exports: rows of the database packed in a backup, read and inserted directly.
@@ -34,6 +34,15 @@ impl RikkahubAdapter {
             backup,
             unpacked: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Classifies a `.zip` archive by inspecting its central directory without decompressing entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if opening or reading the archive central directory fails.
+    pub fn classify_zip(path: &Path) -> Result<ZipKind> {
+        super::backup::classify_zip(path)
     }
 
     // Each backup is unpacked once, so reads share its database and writes edit it until `flush`.

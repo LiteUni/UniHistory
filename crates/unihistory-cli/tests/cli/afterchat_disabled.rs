@@ -30,6 +30,13 @@ mod tests {
             !import.status.success() && import_err.contains("afterchat support is disabled"),
             "expected disabled error on import: {import_err}"
         );
+        let auto_import = home.run(&["import", "--path", file.to_str().unwrap()]);
+        let auto_import_err = String::from_utf8_lossy(&auto_import.stderr);
+        assert!(
+            !auto_import.status.success()
+                && auto_import_err.contains("afterchat support is disabled"),
+            "expected disabled error on auto-detected import: {auto_import_err}"
+        );
 
         write_pi(&home, &[header("/work"), ask("a1", None, 1, "question")]);
         home.unihistory(&["import"]);

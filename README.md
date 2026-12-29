@@ -63,7 +63,7 @@ unihistory migrate                                   # upgrade a data directory 
 
 ### Syncing and continuing
 
-- Imports are incremental and idempotent. When `--path` belongs to one agent, pass `--agent` so only that agent reads it.
+- Imports are incremental and idempotent. With `--path` and no `--agent`, unihistory detects the matching agent for a file, archive, or store directory; pass `--agent` when a file format is shared between agents.
 - A session exported to another agent and continued there flows back into the same unihistory session on the next import, as a fork if the unihistory session moved on meanwhile.
 - `unihistory materialize --in <agent>` (repeatable) imports that agent, then writes every session it lacks on this machine so its resume list shows them; rerunning writes nothing new, except that if a newer unihistory writes that agent's sessions differently, it replaces any copy an older unihistory wrote there that was not continued in the agent.
 - The data directory only ever gains files and session ids derive from the native session, so machines sync by copying files between data directories (for example through a git repository); a session continued on two machines keeps both branches, the newest is active and `unihistory show` lists the others.

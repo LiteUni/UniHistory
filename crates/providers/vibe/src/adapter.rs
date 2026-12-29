@@ -82,6 +82,12 @@ impl Source for VibeAdapter {
         let root = path.unwrap_or(&self.sessions);
         let absolute;
         let root = if root.is_file() {
+            if !matches!(
+                root.file_name().and_then(|name| name.to_str()),
+                Some("messages.jsonl" | "meta.json" | "CURRENT")
+            ) {
+                return Ok(Vec::new());
+            }
             absolute = path::absolute(root)?;
             absolute.parent().expect("a file lies in a session folder")
         } else {
