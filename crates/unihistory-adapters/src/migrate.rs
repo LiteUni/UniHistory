@@ -63,6 +63,7 @@ pub fn migrate_exports(history: &UniHistory) -> Result<usize> {
             | Agent::AntigravityIde
             | Agent::Cursor
             | Agent::CursorIde
+            | Agent::GrokWeb
             | Agent::Qwen
             | Agent::Kimi
             | Agent::Paseo

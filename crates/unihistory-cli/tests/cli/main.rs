@@ -7,6 +7,8 @@ mod afterchat_disabled;
 #[cfg(test)]
 mod bundle;
 #[cfg(test)]
+mod grok_web;
+#[cfg(test)]
 mod migration;
 #[cfg(test)]
 mod paseo_failures;

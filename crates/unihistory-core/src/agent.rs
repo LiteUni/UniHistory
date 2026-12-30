@@ -40,6 +40,8 @@ pub enum Agent {
     Copilot,
     /// [Grok Build](https://github.com/xai-org/grok-build), which keeps sessions under `~/.grok/sessions`.
     Grok,
+    /// [Grok](https://grok.com/), whose official data exports unihistory reads conversations from; read only.
+    GrokWeb,
     /// [OpenHands CLI](https://github.com/OpenHands/OpenHands-CLI), which keeps conversations under `~/.openhands/conversations`.
     Openhands,
     /// [Mistral Vibe](https://github.com/mistralai/mistral-vibe), which keeps sessions under `~/.vibe/logs/session`.
@@ -74,7 +76,7 @@ pub enum Agent {
 
 impl Agent {
     /// Every supported agent, in the order imports visit them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Pi,
         Self::Omp,
         Self::Claude,
@@ -86,6 +88,7 @@ impl Agent {
         Self::Devin,
         Self::Copilot,
         Self::Grok,
+        Self::GrokWeb,
         Self::Openhands,
         Self::Vibe,
         Self::Qwen,
@@ -118,6 +121,7 @@ impl Agent {
             Self::Devin => "devin",
             Self::Copilot => "copilot",
             Self::Grok => "grok",
+            Self::GrokWeb => "grok-web",
             Self::Openhands => "openhands",
             Self::Vibe => "vibe",
             Self::Qwen => "qwen",

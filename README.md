@@ -17,6 +17,7 @@ Keep the conversations of your coding agents in one append-only history, back it
 | [Devin CLI](https://docs.devin.ai/cli) | `devin` | Read / Write |
 | [GitHub Copilot CLI](https://github.com/github/copilot-cli) | `copilot` | Read / Write |
 | [Grok Build](https://github.com/xai-org/grok-build) | `grok` | Read / Write |
+| [Grok](https://grok.com/) | `grok-web` | Read only |
 | [OpenHands CLI](https://github.com/OpenHands/OpenHands-CLI) | `openhands` | Read / Write |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe) | `vibe` | Read / Write |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | `qwen` | Read / Write |
@@ -45,6 +46,7 @@ Keep the conversations of your coding agents in one append-only history, back it
 ```sh
 unihistory import [--agent omp] [--path <path>]      # read new and changed sessions
 unihistory import --agent rikkahub --path <file>     # read the conversations of a RikkaHub backup
+unihistory import --agent grok-web --path <path>     # read conversations from an official Grok data export
 unihistory import --agent afterchat --path <path>    # read AfterChat Markdown files or a ZIP export
 unihistory list [--cwd [<dir>]] [--agent omp]
 unihistory show <id>
@@ -59,7 +61,7 @@ unihistory unpack <file> [--into <dir> [--worktree-of <dir>]] [--since <file>] [
 unihistory migrate                                   # upgrade a data directory written by an older unihistory to the current format
 ```
 
-`<id>` is a unihistory session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first; for `afterchat:<id>`, import the file, directory, or archive first.
+`<id>` is a unihistory session id, a unique prefix of it, or `agent:native_id` such as `omp:01a1a978`. For `rikkahub:<id>`, import the backup first; for `grok-web:<id>`, import the export first; for `afterchat:<id>`, import the file, directory, or archive first.
 
 ### Syncing and continuing
 
@@ -96,6 +98,7 @@ Each agent's own location variables are honored, such as `CLAUDE_CONFIG_DIR`, `C
 - `export --to paseo` and `resume --in paseo` take `--provider`, while `materialize --in paseo` restores every session that was a Paseo agent somewhere under each provider it was registered with; registering goes through `paseo` and a running Paseo daemon, and when the daemon is not running `materialize --in paseo` writes only the provider sessions and warns that registration and deletion are skipped.
 - DeepSeek Harness cannot open a session by id, so `unihistory resume --in dsh` starts `dsh web`, where the session is listed under its workspace or Ungrouped.
 - RikkaHub runs on Android, so unihistory reads backups exported from the app; `--backup <file>` with `export` or `materialize` adds sessions to that backup and creates it when missing, and `resume` cannot open RikkaHub. Restoring a backup in the app replaces all of its conversations, so add sessions to a backup made right before restoring.
+- Official Grok data exports are read from a `.zip` archive, unpacked export directory, or `prod-grok-backend.json` via `--path <path>`; `grok-web` is read only, so `export`, `materialize`, and `resume` cannot target it.
 - AfterChat uses static Markdown files, directories, or ZIP archives: `import` and `export` accept a `.md` file, directory, or `.zip` archive via `--path <path>` (exporting never overwrites an existing `.md` file), `materialize` and `unpack` accept a directory or `.zip` archive, and `resume` cannot open AfterChat.
 - ZCode sessions are read from and written to its CLI database `~/.zcode/cli/db/db.sqlite` (or `ZCODE_SESSION_DB_PATH`), so run `zcode` once before writing a session there. ZCode resumes on the session's last model only when the source agent recorded its provider, and otherwise asks for a model.
 

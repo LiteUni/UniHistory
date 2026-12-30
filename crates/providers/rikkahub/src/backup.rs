@@ -18,6 +18,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::writer::Upload;
 
 const DATABASE: &str = "rikka_hub.db";
+const GROK_WEB_BACKEND: &str = "prod-grok-backend.json";
 // Older app versions packed the write-ahead log beside the database.
 const WAL: &str = "rikka_hub-wal";
 const SHM: &str = "rikka_hub-shm";
@@ -39,27 +40,37 @@ const ZIP64_EOCD_MIN_LEN: usize = 56;
 pub enum ZipKind {
     /// A `RikkaHub` backup containing `rikka_hub.db`, or an incomplete backup containing `settings.json`.
     Rikkahub,
+    /// A Grok official data export containing `prod-grok-backend.json`.
+    GrokWeb,
     /// An `AfterChat`-style archive containing Markdown files, or an empty archive.
     Markdown,
-    /// A `.zip` archive matching neither `RikkaHub` nor `AfterChat`.
+    /// A `.zip` archive matching none of the supported archive formats.
     Other,
 }
 
 pub(super) fn classify_zip(path: &Path) -> Result<ZipKind> {
-    let mut archive = open_checked_zip(path)?;
+    let archive = open_checked_zip(path)?;
     if archive.index_for_name(DATABASE).is_some() {
         return Ok(ZipKind::Rikkahub);
     }
+    let mut has_markdown = false;
     for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index)?;
-        let name = entry.name()?;
-        if !entry.is_dir()
-            && Path::new(&*name).extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-            })
-        {
-            return Ok(ZipKind::Markdown);
+        let entry = archive.by_index_data(index)?;
+        if entry.is_dir() {
+            continue;
         }
+        let name = entry.name()?;
+        if name.split('/').rfind(|segment| !segment.is_empty()) == Some(GROK_WEB_BACKEND) {
+            return Ok(ZipKind::GrokWeb);
+        }
+        if Path::new(&*name).extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+        }) {
+            has_markdown = true;
+        }
+    }
+    if has_markdown {
+        return Ok(ZipKind::Markdown);
     }
     if archive.index_for_name(SETTINGS).is_some() {
         return Ok(ZipKind::Rikkahub);

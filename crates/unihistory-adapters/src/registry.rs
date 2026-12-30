@@ -8,8 +8,9 @@ use crate::AfterchatAdapter;
 use crate::{
     AntigravityAdapter, AntigravityDesktopAdapter, AntigravityIdeAdapter, ClaudeAdapter,
     CodexAdapter, CopilotAdapter, CursorAdapter, CursorIdeAdapter, DevinAdapter, DshAdapter,
-    GrokAdapter, HermesAdapter, KimiAdapter, MastracodeAdapter, MuseAdapter, OpencodeAdapter,
-    OpenhandsAdapter, PiAdapter, QwenAdapter, RikkahubAdapter, VibeAdapter, ZcodeAdapter,
+    GrokAdapter, GrokWebAdapter, HermesAdapter, KimiAdapter, MastracodeAdapter, MuseAdapter,
+    OpencodeAdapter, OpenhandsAdapter, PiAdapter, QwenAdapter, RikkahubAdapter, VibeAdapter,
+    ZcodeAdapter,
 };
 
 /// Whether support for `agent` is compiled into this build.
@@ -35,6 +36,7 @@ pub fn source(agent: Agent) -> Result<Box<dyn Source>> {
             AntigravityIdeAdapter::default_user_data()?,
         )),
         Agent::CursorIde => Box::new(CursorIdeAdapter::new(CursorIdeAdapter::default_user_data()?)),
+        Agent::GrokWeb => Box::new(GrokWebAdapter::new(None)),
         writable => adapter(writable)?,
     };
     Ok(source)
@@ -96,7 +98,7 @@ pub fn adapter(agent: Agent) -> Result<Box<dyn Adapter>> {
             ZcodeAdapter::default_db()?,
             ZcodeAdapter::default_artifacts()?,
         )),
-        Agent::AntigravityDesktop | Agent::AntigravityIde | Agent::CursorIde => {
+        Agent::AntigravityDesktop | Agent::AntigravityIde | Agent::CursorIde | Agent::GrokWeb => {
             bail!("unihistory can only read {agent} sessions")
         }
         Agent::Paseo => bail!(

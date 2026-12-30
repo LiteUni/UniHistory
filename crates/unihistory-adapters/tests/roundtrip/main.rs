@@ -94,7 +94,11 @@ mod tests {
             // Tests cannot assume their CLIs are installed; src/opencode/tests.rs round-trips their formats.
             Agent::Opencode | Agent::Kilo => return None,
             // UniHistory only reads these agents.
-            Agent::AntigravityDesktop | Agent::AntigravityIde | Agent::CursorIde | Agent::Paseo => {
+            Agent::AntigravityDesktop
+            | Agent::AntigravityIde
+            | Agent::CursorIde
+            | Agent::GrokWeb
+            | Agent::Paseo => {
                 return None;
             }
         })

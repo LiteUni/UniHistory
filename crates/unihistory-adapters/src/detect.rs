@@ -47,6 +47,9 @@ pub fn agents_for_path(path: &Path) -> Result<Vec<Agent>> {
 }
 
 fn agents_for_dir(path: &Path) -> Result<Vec<Agent>> {
+    if unihistory_provider_grok::has_web_export_in_dir(path)? {
+        return Ok(vec![Agent::GrokWeb]);
+    }
     let antigravity = has_uuid_db(&path.join("conversations"))?
         .then(|| antigravity_kind(path, path))
         .transpose()?;
@@ -55,7 +58,7 @@ fn agents_for_dir(path: &Path) -> Result<Vec<Agent>> {
         .into_iter()
         .filter(|&agent| is_enabled(agent))
         .filter(|&agent| match agent {
-            Agent::Rikkahub => false,
+            Agent::Rikkahub | Agent::GrokWeb => false,
             Agent::Paseo => has_paseo_agents,
             Agent::Antigravity => !matches!(antigravity, Some(AntigravityKind::Desktop)),
             Agent::AntigravityDesktop => !matches!(antigravity, Some(AntigravityKind::Cli)),
@@ -79,6 +82,9 @@ fn agents_for_file(path: &Path) -> Result<Vec<Agent>> {
     if ext_eq(path, "md") || ext_eq(path, "markdown") {
         return afterchat_if_enabled();
     }
+    if ext_eq(path, "json") && unihistory_provider_grok::is_web_export_json(path)? {
+        return Ok(vec![Agent::GrokWeb]);
+    }
     if is_jsonl_candidate(path, &magic) {
         return agent_for_jsonl(path, &magic);
     }
@@ -99,9 +105,10 @@ fn afterchat_if_enabled() -> Result<Vec<Agent>> {
 fn agent_for_zip(path: &Path) -> Result<Vec<Agent>> {
     match RikkahubAdapter::classify_zip(path)? {
         ZipKind::Rikkahub => Ok(vec![Agent::Rikkahub]),
+        ZipKind::GrokWeb => Ok(vec![Agent::GrokWeb]),
         ZipKind::Markdown => afterchat_if_enabled(),
         ZipKind::Other => bail!(
-            "{} holds neither a RikkaHub database (rikka_hub.db) nor AfterChat Markdown files",
+            "{} holds none of a RikkaHub database (rikka_hub.db), a Grok web export (prod-grok-backend.json), or AfterChat Markdown files",
             path.display()
         ),
     }
@@ -555,6 +562,40 @@ mod tests {
             "unrecognized zip should mention missing rikka_hub.db and Markdown files"
         );
 
+        let grok_zip = dir.path().join("grok-export.zip");
+        write_zip(
+            &grok_zip,
+            &[
+                (
+                    "ttl/30d/export_data/11111111-1111-4111-8111-111111111111/prod-grok-backend.json",
+                    br#"{"conversations":[]}"#,
+                ),
+                ("notes/unrelated.md", b"# readme\n"),
+            ],
+        );
+        assert_eq!(
+            super::agents_for_path(&grok_zip).unwrap(),
+            [Agent::GrokWeb],
+            "grok export zip should route to grok-web even when unrelated markdown files exist"
+        );
+
+        let grok_dir = dir
+            .path()
+            .join("grok-unpacked/ttl/30d/export_data/11111111-1111-4111-8111-111111111111");
+        fs::create_dir_all(&grok_dir).unwrap();
+        let grok_json = grok_dir.join("prod-grok-backend.json");
+        fs::write(&grok_json, br#"{"conversations":[]}"#).unwrap();
+        assert_eq!(
+            super::agents_for_path(&dir.path().join("grok-unpacked")).unwrap(),
+            [Agent::GrokWeb],
+            "unpacked grok export directory should route to grok-web"
+        );
+        assert_eq!(
+            super::agents_for_path(&grok_json).unwrap(),
+            [Agent::GrokWeb],
+            "standalone prod-grok-backend.json should route to grok-web"
+        );
+
         let oversized_eocd = dir.path().join("too-many-entries.zip");
         let mut eocd = [0_u8; 22];
         eocd[0..4].copy_from_slice(b"PK\x05\x06");
@@ -876,6 +917,10 @@ mod tests {
         assert!(
             !agents.contains(&Agent::Rikkahub),
             "directories should exclude rikkahub"
+        );
+        assert!(
+            !agents.contains(&Agent::GrokWeb),
+            "plain directories should exclude grok-web"
         );
         assert!(
             !agents.contains(&Agent::Paseo),

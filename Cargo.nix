@@ -3490,12 +3490,29 @@ rec {
             features = [ "std" ];
           }
           {
+            name = "sha2";
+            packageId = "sha2";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "unihistory-adapter-support";
             packageId = "unihistory-adapter-support";
           }
           {
             name = "unihistory-core";
             packageId = "unihistory-core";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate-flate2-zlib-rs" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

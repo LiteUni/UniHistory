@@ -29,7 +29,7 @@ enum Command {
             clippy::doc_markdown,
             reason = "clap renders doc comments literally in --help"
         )]
-        /// A session file, a RikkaHub backup, an AfterChat file or archive, or an agent home to scan instead of the default one.
+        /// A session file, a RikkaHub backup, a Grok web export, an AfterChat file or archive, or an agent home to scan instead of the default one.
         #[arg(long)]
         path: Option<PathBuf>,
     },

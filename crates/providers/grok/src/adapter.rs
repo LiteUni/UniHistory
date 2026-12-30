@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use unihistory_adapter_support::model::UNKNOWN;
 use unihistory_adapter_support::{files, identifiers, json, program};
@@ -12,7 +12,7 @@ use unihistory_core::{
 };
 
 use crate::writer::UpdateWriter;
-use crate::{bucket, parser};
+use crate::{bucket, parser, web};
 
 // Directory names of sessions are at most this long on common file systems.
 const NAME_MAX: usize = 255;
@@ -82,6 +82,12 @@ impl Source for GrokAdapter {
 
     fn discover(&self, path: Option<&Path>) -> Result<Vec<NativeSession>> {
         let root = path.unwrap_or(&self.root);
+        if path.is_some() && web::is_web_export_target(root)? {
+            bail!(
+                "{} is a Grok web data export; import it with `--agent grok-web` (or omit `--agent`)",
+                root.display()
+            );
+        }
         if root.is_file() {
             return Ok(Self::probe(root)?.into_iter().collect());
         }

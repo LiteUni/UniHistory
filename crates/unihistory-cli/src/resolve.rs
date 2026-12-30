@@ -45,6 +45,11 @@ pub(crate) fn session_id(unihistory: &UniHistory, query: &str) -> Result<String>
                 "no imported afterchat session matches `{prefix}`; import the archive or file holding it with `unihistory import --agent afterchat --path <path>`"
             )
         }),
+        Agent::GrokWeb => linked.with_context(|| {
+            format!(
+                "no imported grok-web session matches `{prefix}`; import the export holding it with `unihistory import --agent grok-web --path <path>`"
+            )
+        }),
         Agent::Paseo => paseo_session(unihistory, prefix, linked),
         _ => native_session(unihistory, agent, prefix, linked),
     }

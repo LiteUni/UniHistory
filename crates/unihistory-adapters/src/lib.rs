@@ -19,7 +19,7 @@ pub use unihistory_provider_copilot::CopilotAdapter;
 pub use unihistory_provider_cursor::{CursorAdapter, CursorIdeAdapter};
 pub use unihistory_provider_devin::DevinAdapter;
 pub use unihistory_provider_dsh::DshAdapter;
-pub use unihistory_provider_grok::GrokAdapter;
+pub use unihistory_provider_grok::{GrokAdapter, GrokWebAdapter};
 pub use unihistory_provider_hermes::HermesAdapter;
 pub use unihistory_provider_kimi::KimiAdapter;
 pub use unihistory_provider_mastracode::MastracodeAdapter;
