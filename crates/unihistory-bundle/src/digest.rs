@@ -63,11 +63,16 @@ pub(crate) fn private_tempdir_in(parent: &Path, prefix: &str) -> Result<TempDir>
         .with_context(|| format!("creating temporary directory in {}", parent.display()))
 }
 
+#[cfg(unix)]
 fn private_builder() -> Builder<'static, 'static> {
     let mut builder = Builder::new();
-    #[cfg(unix)]
     builder.permissions(fs::Permissions::from_mode(0o700));
     builder
+}
+
+#[cfg(not(unix))]
+fn private_builder() -> Builder<'static, 'static> {
+    Builder::new()
 }
 
 /// Reads `reader` up to `limit` bytes, bailing if the stream exceeds `limit`.

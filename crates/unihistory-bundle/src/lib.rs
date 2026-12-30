@@ -177,9 +177,9 @@ fn collect_workspace(
     repository: &Path,
     lfs_storage: &Path,
 ) -> Result<CollectedWorkspace> {
-    let mut root: Option<PathBuf> = None;
+    let mut root: Option<(PathBuf, Option<PathBuf>)> = None;
     let mut directories = BTreeMap::new();
-    let mut located_cache: HashMap<&str, (PathBuf, String)> = HashMap::new();
+    let mut located_cache: HashMap<&str, (PathBuf, Option<PathBuf>, String)> = HashMap::new();
     let mut seen_memory = HashSet::new();
     let mut memory_entries = Vec::new();
     let mut remembered = Vec::new();
@@ -192,16 +192,27 @@ fn collect_workspace(
             )
         })?;
         let cwd_path = Path::new(cwd);
-        let (here, directory) = if let Some(cached) = located_cache.get(cwd) {
+        let (here, here_canonical, directory) = if let Some(cached) = located_cache.get(cwd) {
             cached
         } else {
-            let located = workspace::locate(cwd_path)?;
-            located_cache.entry(cwd).or_insert(located)
+            let (located_root, located_dir) = workspace::locate(cwd_path)?;
+            let canonical = fs::canonicalize(&located_root).ok();
+            located_cache
+                .entry(cwd)
+                .or_insert((located_root, canonical, located_dir))
         };
-        if root.as_ref().is_some_and(|existing| existing != here) {
-            bail!("the sessions ran in different repositories, a bundle carries one");
+        if let Some((existing, existing_canonical)) = &root {
+            let same = existing == here
+                || matches!(
+                    (existing_canonical, here_canonical),
+                    (Some(a), Some(b)) if a == b
+                );
+            if !same {
+                bail!("the sessions ran in different repositories, a bundle carries one");
+            }
+        } else {
+            root = Some((here.clone(), here_canonical.clone()));
         }
-        root = Some(here.clone());
         for link in &meta.links {
             if !link.host.is_empty() && link.host != host {
                 continue;
@@ -229,15 +240,23 @@ fn collect_workspace(
         directories.insert(meta.id.clone(), directory.clone());
     }
 
-    let Some(root) = root else {
+    let Some((root, root_canonical)) = root else {
         return Ok((None, memory_entries, remembered, Vec::new()));
     };
     let earlier_workspace = match earlier {
         Some(earlier) => match &earlier.manifest.workspace {
-            Some(workspace) if Path::new(&workspace.root) == root => Some(Earlier {
-                bundle: &earlier.repository,
-                workspace,
-            }),
+            Some(workspace)
+                if Path::new(&workspace.root) == root
+                    || matches!(
+                        (&root_canonical, fs::canonicalize(&workspace.root).ok()),
+                        (Some(a), Some(b)) if *a == b
+                    ) =>
+            {
+                Some(Earlier {
+                    bundle: &earlier.repository,
+                    workspace,
+                })
+            }
             Some(_) => bail!("the earlier bundle carries another workspace"),
             None => None,
         },
@@ -594,11 +613,7 @@ fn prepare_workspace(
         let staged_dir = digest::safe_join(&staged_root, directory)?;
         ensure_within_root(&staged_root, &staged_dir, directory)?;
         let moved = digest::safe_join(&target, directory)?;
-        let old = if directory.is_empty() {
-            workspace.root.clone()
-        } else {
-            format!("{}/{directory}", workspace.root.trim_end_matches('/'))
-        };
+        let old = join_packed_root(&workspace.root, directory);
         let moved_from = (Path::new(&old) != moved).then_some(old);
         let cwd = Some(moved.to_string_lossy().into_owned());
         let project = project_root
@@ -646,4 +661,34 @@ fn settle(target: &Path) -> Result<PathBuf> {
         return Ok(target);
     }
     Ok(fs::canonicalize(parent)?.join(name))
+}
+
+fn join_packed_root(root: &str, directory: &str) -> String {
+    if directory.is_empty() {
+        return root.to_owned();
+    }
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    if root.contains('\\') && !root.contains('/') {
+        format!("{trimmed}\\{}", directory.replace('/', "\\"))
+    } else {
+        format!("{trimmed}/{directory}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_packed_root;
+
+    #[test]
+    fn joins_packed_root_preserving_separator_style() {
+        assert_eq!(join_packed_root("/work/repo", ""), "/work/repo");
+        assert_eq!(join_packed_root("/work/repo", "sub/a"), "/work/repo/sub/a");
+        assert_eq!(join_packed_root("/", "sub"), "/sub");
+        assert_eq!(
+            join_packed_root(r"C:\Users\demo\repo", "sub/a"),
+            r"C:\Users\demo\repo\sub\a"
+        );
+        assert_eq!(join_packed_root(r"C:\", "sub"), r"C:\sub");
+        assert_eq!(join_packed_root(r"C:\repo\", ""), r"C:\repo\");
+    }
 }

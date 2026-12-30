@@ -72,10 +72,14 @@ impl Home {
         )
         .unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_unihistory"));
+        command.args(args).current_dir(cwd).env_clear();
+        #[cfg(windows)]
+        for key in ["SystemRoot", "COMSPEC"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
         command
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
             .env("PATH", path)
             .env("HOME", self.dir.path())
             .env("USERPROFILE", self.dir.path())

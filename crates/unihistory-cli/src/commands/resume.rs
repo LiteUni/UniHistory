@@ -76,15 +76,15 @@ fn hand_over(mut command: Command) -> io::Error {
 
     use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
-    extern "system" fn ignore(_event: u32) -> i32 {
+    const extern "system" fn ignore(_event: u32) -> i32 {
         1
     }
 
-    // SAFETY: the handler is a plain function, valid for as long as the process runs.
     #[expect(
         unsafe_code,
         reason = "Windows cannot exec in place, so unihistory registers a Win32 console handler while waiting for the child agent"
     )]
+    // SAFETY: the handler is a plain function, valid for as long as the process runs.
     unsafe {
         SetConsoleCtrlHandler(Some(ignore), 1)
     };

@@ -2,11 +2,13 @@
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::env;
     use std::io::Write;
     use std::path::Path;
     use std::sync::mpsc;
     use std::time::Duration;
-    use std::{env, fs, thread};
+    use std::{fs, thread};
 
     use unihistory_adapters::CodexAdapter;
     #[cfg(unix)]

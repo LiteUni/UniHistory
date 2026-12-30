@@ -19,16 +19,35 @@ const IN_PROGRESS: [&str; 6] = [
     "rebase-apply",
 ];
 
+fn git_location(cwd: &Path) -> Result<Option<(PathBuf, String)>> {
+    let Some(top) = git::probe(cwd, &["rev-parse", "--show-toplevel"])? else {
+        return Ok(None);
+    };
+    let prefix = git::run(cwd, &["rev-parse", "--show-prefix"])?;
+    let directory = prefix.trim_end_matches('/').to_owned();
+    let depth = directory.split('/').filter(|part| !part.is_empty()).count();
+    let mut candidate = Some(cwd);
+    for _ in 0..depth {
+        candidate = candidate.and_then(Path::parent);
+    }
+    let top_canonical = fs::canonicalize(&top).ok();
+    let root = match (candidate, &top_canonical) {
+        (Some(ancestor), Some(expected))
+            if fs::canonicalize(ancestor).ok().as_ref() == Some(expected) =>
+        {
+            ancestor.components().collect()
+        }
+        _ => Path::new(&top).components().collect(),
+    };
+    Ok(Some((root, directory)))
+}
+
 /// Returns the repository root holding `cwd` and the relative subdirectory, or `cwd` itself outside git.
 pub(crate) fn locate(cwd: &Path) -> Result<(PathBuf, String)> {
     if !cwd.is_dir() {
         bail!("{} no longer exists", cwd.display());
     }
-    let Some(root) = git::probe(cwd, &["rev-parse", "--show-toplevel"])? else {
-        return Ok((cwd.to_path_buf(), String::new()));
-    };
-    let prefix = git::run(cwd, &["rev-parse", "--show-prefix"])?;
-    Ok((PathBuf::from(root), prefix.trim_end_matches('/').to_owned()))
+    Ok(git_location(cwd)?.unwrap_or_else(|| (cwd.to_path_buf(), String::new())))
 }
 
 /// Snapshots the repository or plain directory at `cwd` into `bundle`, returning any Git LFS objects found.
@@ -39,7 +58,7 @@ pub(crate) fn capture(
     bundle: &Path,
     lfs_storage: &Path,
 ) -> Result<(Workspace, Vec<(String, PathBuf)>)> {
-    let Some(root) = git::probe(cwd, &["rev-parse", "--show-toplevel"])?.map(PathBuf::from) else {
+    let Some((root, _)) = git_location(cwd)? else {
         let workspace = capture_directory(cwd, earlier, bundle)?;
         return Ok((workspace, Vec::new()));
     };
